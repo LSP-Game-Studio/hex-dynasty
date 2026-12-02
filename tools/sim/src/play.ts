@@ -43,6 +43,21 @@ export interface Summary {
   /** 战力比（己方 / 对手）落在各档里的仗的胜率：<0.7、0.7–0.9、0.9–1.1、1.1–1.4、>1.4 */
   byRatio: number[];
   ratio: number[];
+  /** 岛摆满（四段都开、没有空地）的那一年的中位（到结束都没满的算"没满"= Infinity）；摆满过的局占多少 */
+  fullYear: number;
+  fullShare: number;
+  /** 第 6、9、12 年开战时：三级建筑占建筑的几成（平均）、手里金币的中位 */
+  l3At: number[];
+  goldAt: number[];
+  /** 第 10 年之前整座岛（摆满而且全三级）就升满了的局占多少；到结束时升满过的局占多少 */
+  maxedEarly: number;
+  maxedEver: number;
+  /** 总进账里花掉了几成（平均）；一局的总进账（平均） */
+  spent: number;
+  earned: number;
+  /** 一局平均：换牌、升级、扩地各花多少金币；换几次牌、花金币升几级、拆几座 */
+  spend: number[];
+  counts: number[];
 }
 
 const mean = (a: number[]): number => (a.length === 0 ? NaN : a.reduce((s, x) => s + x, 0) / a.length);
@@ -101,5 +116,15 @@ export function summarize(logs: RunLog[]): Summary {
       return f.length < 5 ? NaN : f.filter((x) => x.won).length / f.length;
     }),
     ratio: [1, 3, 6, 9, 12].map((y) => mean(fights.filter((f) => f.year === y).map(ratioOf))),
+    fullYear: median(logs.map((l) => l.fights.find((f) => f.full)?.year ?? Infinity)),
+    fullShare: logs.filter((l) => l.fights.some((f) => f.full)).length / logs.length,
+    l3At: [6, 9, 12].map((y) => mean(fights.filter((f) => f.year === y && f.built > 0).map((f) => f.l3 / f.built))),
+    goldAt: [6, 9, 12].map((y) => median(fights.filter((f) => f.year === y).map((f) => f.gold))),
+    maxedEarly: logs.filter((l) => l.fights.some((f) => f.year < 10 && f.full && f.l3 === f.built)).length / logs.length,
+    maxedEver: logs.filter((l) => l.fights.some((f) => f.full && f.l3 === f.built)).length / logs.length,
+    spent: mean(logs.map((l) => 1 - l.goldEnd / Math.max(1, l.earned))),
+    earned: mean(logs.map((l) => l.earned)),
+    spend: [mean(logs.map((l) => l.spend.redraw)), mean(logs.map((l) => l.spend.upgrade)), mean(logs.map((l) => l.spend.expand))],
+    counts: [mean(logs.map((l) => l.spend.redraws)), mean(logs.map((l) => l.spend.upgrades)), mean(logs.map((l) => l.spend.demolished))],
   };
 }

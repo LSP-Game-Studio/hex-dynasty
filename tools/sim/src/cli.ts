@@ -1,4 +1,4 @@
-// pnpm sim [每格多少局] [--only A,B,…] [--jobs n]：把验收表打出来（docs/设计.md 里的数就是从这里抄的）。
+// pnpm sim [每格多少局] [--only A,B,…] [--jobs n]：把验收表（A–I）打出来（docs/设计.md 里的数就是从这里抄的）。
 // 每一格 = 一个帝国 × 一种打法 × 一档难度，跑 n 局整局；格子分给几个子进程并行跑。
 import { fork } from 'node:child_process';
 import { cpus } from 'node:os';
@@ -16,6 +16,7 @@ const POLICIES: Record<string, Policy> = {
   strongest: { ...GREEDY, name: '认真摆·专挑最强的打', target: 'strongest' },
   weakest: { ...GREEDY, name: '认真摆·专挑最弱的打', target: 'weakest' },
   nomiracle: { ...GREEDY, name: '认真摆·不放神迹', miracle: false },
+  nodemolish: { ...GREEDY, name: '认真摆·不拆', demolish: false },
 };
 interface Cell {
   e: Empire;
@@ -61,9 +62,11 @@ if (process.argv.includes('--worker')) {
   if (want('B')) { need('greedy', 1); for (let d = 1; d < DIFFICULTY.length; d++) need('combo', d); }
   if (want('C')) need('combo');
   if (want('D')) { need('spread', 0); need('spread', 1); need('combo', 1); }
-  if (want('E')) for (const p of ['greedy', 'army', 'oracle', 'gold']) need(p);
+  // E、H 在神王难度下比：标准难度下认真摆的机器人各种打法都是百分之百，分不出高下
+  if (want('E')) for (const p of ['greedy', 'army', 'oracle', 'gold']) need(p, 1);
   if (want('F')) need('gold');
-  if (want('H')) for (const p of ['greedy', 'strongest', 'weakest', 'nomiracle']) need(p);
+  if (want('H')) { need('greedy'); for (const p of ['greedy', 'strongest', 'weakest', 'nomiracle']) need(p, 1); }
+  if (want('I')) { need('greedy'); need('nodemolish'); need('greedy', 1); need('nodemolish', 1); }
 
   const out = new Map<string, Summary>();
   const spreadOut = new Map<string, Spread[]>();
@@ -99,7 +102,7 @@ if (process.argv.includes('--worker')) {
 
   if (want('A')) {
     console.log('\n== A 标准难度：摆得好不好有区别（验收 1）==');
-    console.log('机器人：认真摆 = 每张牌挑分数最高的格子和朝向、会换牌、挑最划算的升级、先打「打得过的里头最强的」；随手摆 = 每张牌随便指三格、照预览挑战力最高的，不换牌不合并，钱够两倍才随便升一座；');
+    console.log('机器人：认真摆 = 每张牌挑分数最高的格子和朝向、会换牌、挑最划算的升级、岛摆满了会拆一座换上更好的、先打「打得过的里头最强的」；随手摆 = 每张牌随便指三格、照预览挑战力最高的，不换牌不合并不拆，钱够两倍才随便升一座；');
     console.log('        乱摆 = 随便一格、随便一个朝向；不建 = 一张牌不放。后三种每年都挑最弱的对手打。');
     console.log('帝国      认真摆  随手摆  乱摆  不建 | 随手摆：头三场至少赢两场的局  赢的局里平均输几场  赢的仗里险胜');
     for (const e of EMPIRES) {
@@ -144,12 +147,12 @@ if (process.argv.includes('--worker')) {
     console.log(`神王难度下"会调阵"的胜率：${EMPIRES.map((e) => `${EMPIRE[e].short} ${pct(S(e, 'combo', 1).win)}`).join('，')}——机器人找得到的摆法没有一个是稳赢的。`);
   }
   if (want('E')) {
-    console.log('\n== E 神格阶不压倒一切（验收 5；标准难度各打法的胜率）==');
+    console.log('\n== E 神格阶不压倒一切（验收 5；神王难度各打法的胜率——标准难度下这几种打法都是百分之百，分不出来）==');
     console.log('帝国      均衡   只看战力  神谕优先  金币优先 | 神谕优先 − 其余最好的 | 均衡：飞升到二阶、三阶平均在第几年（到了三阶的局）');
     for (const e of EMPIRES) {
-      const w = (p: string): number => S(e, p).win;
+      const w = (p: string): number => S(e, p, 1).win;
       const others = Math.max(w('greedy'), w('army'), w('gold'));
-      const g = S(e, 'greedy');
+      const g = S(e, 'greedy', 1);
       console.log(`${name(e)}  ${pct(w('greedy'))}    ${pct(w('army'))}     ${pct(w('oracle'))}     ${pct(w('gold'))}  |        ${((w('oracle') - others) * 100).toFixed(0).padStart(4)} 点        |        ${f1(g.tier2Year)}   ${f1(g.tier3Year)}（${pct(g.tier3Share)}）`);
     }
     // 跨阶：同样 12 个步兵，高一阶、高两阶顶多少个凡人步兵（对决量出来的）
@@ -176,7 +179,7 @@ if (process.argv.includes('--worker')) {
   }
   if (want('F')) {
     console.log('\n== F 一仗打多久、经济有没有上限（验收 6；标准难度，1× 速度下的秒数）==');
-    console.log(`硬上限：可建 16 格 × 每格 3 级；每年抽 ${TUNE.drawPerYear} 张、换牌 ${TUNE.redrawMax} 次；一边上场最多 ${TUNE.sideCap} 个兵（再多就合并）；商栈的击杀进账每场封顶；援军不超过原队四成。`);
+    console.log(`硬上限：可建 16 格 × 每格 3 级；每年抽 ${TUNE.drawPerYear} 张、换牌不限次数（一年之内越换越贵）；一边上场最多 ${TUNE.sideCap} 个兵（再多就合并）；商栈的击杀进账每场封顶；援军不超过原队四成。`);
     console.log('帝国      认真摆：全部的中位  势均力敌（战力比 0.8–1.25）的中位  第 2 年之后不到 5 秒打完的 | 随手摆：势均力敌的中位');
     for (const e of EMPIRES) {
       const s = S(e, 'greedy'), c = S(e, 'casual');
@@ -187,7 +190,6 @@ if (process.argv.includes('--worker')) {
       const s = S(e, p);
       console.log(`${name(e)}  ${(p === 'gold' ? '金币优先' : '认真摆').padEnd(4, '　')}  ${pct(s.win)} |          ${s.lastIncome.toFixed(0).padStart(5)} ${s.lastUnits.toFixed(0).padStart(6)} ${s.lastPower.toFixed(0).padStart(6)}   ${s.lastGold.toFixed(0).padStart(6)}    |                 ${s.maxIncome.toFixed(0).padStart(6)} ${s.maxUnits.toFixed(0).padStart(6)} ${s.maxPower.toFixed(0).padStart(6)}`);
     }
-    console.log(`金币优先 − 认真摆：${EMPIRES.map((e) => `${EMPIRE[e].short} ${((S(e, 'gold').win - S(e, 'greedy').win) * 100).toFixed(0)} 点`).join('，')}`);
   }
   if (want('G')) {
     console.log('\n== G 界面上的"战力"准不准（标准难度，认真摆 + 随手摆 + 乱摆的所有仗）==');
@@ -199,12 +201,49 @@ if (process.argv.includes('--worker')) {
     }
   }
   if (want('H')) {
-    console.log('\n== H 一局多长、先打谁、神迹值多少（标准难度，认真摆）==');
+    console.log('\n== H 一局多长（标准难度）；先打谁、神迹值多少（神王难度；都是认真摆）==');
     console.log('认真摆的机器人挑对手的办法：打得过的里头挑最强的（战力比 1.25 以上），都打不过就挑最弱的。');
-    console.log('帝国      一局打几仗   仗一共打多少分钟（1×）   专挑最强的打   专挑最弱的打   不放神迹   （对照：认真摆）');
+    console.log('帝国      标准：一局打几仗   仗一共打多少分钟（1×） | 神王：专挑最强的打   专挑最弱的打   不放神迹   （对照：认真摆）');
     for (const e of EMPIRES) {
       const s = S(e, 'greedy');
-      console.log(`${name(e)}    ${f1(s.fights)}          ${f1((s.fights * s.medianSeconds) / 60)}                 ${pct(S(e, 'strongest').win)}          ${pct(S(e, 'weakest').win)}        ${pct(S(e, 'nomiracle').win)}        （${pct(s.win)}）`);
+      console.log(`${name(e)}          ${f1(s.fights)}          ${f1((s.fights * s.medianSeconds) / 60)}            |            ${pct(S(e, 'strongest', 1).win)}          ${pct(S(e, 'weakest', 1).win)}        ${pct(S(e, 'nomiracle', 1).win)}        （${pct(S(e, 'greedy', 1).win)}）`);
     }
+  }
+  if (want('I')) {
+    console.log('\n== I 岛什么时候摆满、升满，钱花没花掉（标准难度，认真摆；摆满 = 四段外圈都开了、没有一块空地）==');
+    const yr = (x: number): string => (Number.isFinite(x) ? `第 ${String(x).padStart(2)} 年` : '  没满 ');
+    const g3 = (a: number[]): string => a.map((x) => (Number.isFinite(x) ? x.toFixed(0) : '—').padStart(4)).join(' ');
+    const p3 = (a: number[]): string => a.map(pct).join(' ');
+    console.log('帝国      摆满的那一年（中位）  三级建筑占几成：第 6 / 9 / 12 年  第 10 年之前整座岛升满的局  打完之前升满过的局 | 手里的金币（中位）：第 6 / 9 / 12 年  总进账里花掉的');
+    for (const e of EMPIRES) {
+      const s = S(e, 'greedy');
+      console.log(`${name(e)}       ${yr(s.fullYear)}                 ${p3(s.l3At)}                 ${pct(s.maxedEarly)}                    ${pct(s.maxedEver)}        |              ${g3(s.goldAt)}                 ${pct(s.spent)}`);
+    }
+    // 改之前的数：M2 首发版（三张牌叠到三级、每年最多换两次牌、不能拆）用同一套量法、同样每格 400 局量的
+    console.log('改之前（M2 首发版：三张牌叠到三级、每年最多换两次牌、不能拆；同一套量法，每格 400 局）：');
+    const BEFORE: Record<Empire, [number, number[], number, number, number[], number]> = {
+      egypt: [5, [0.54, 0.98, 1], 0.75, 0.98, [31, 193, 656], 0.47],
+      aztec: [5, [0.56, 0.98, 1], 0.8, 0.96, [26, 207, 698], 0.46],
+      qin: [5, [0.57, 0.98, 1], 0.75, 0.97, [28, 221, 712], 0.46],
+      greece: [5, [0.56, 0.98, 1], 0.79, 0.98, [26, 208, 700], 0.47],
+    };
+    for (const e of EMPIRES) {
+      const b = BEFORE[e];
+      console.log(`${name(e)}       ${yr(b[0])}                 ${p3(b[1])}                 ${pct(b[2])}                    ${pct(b[3])}        |              ${g3(b[4])}                 ${pct(b[5])}`);
+    }
+    console.log(`目标：第 10 年之前整座岛升满的局不到 10%（现在最多 ${pct(Math.max(...EMPIRES.map((e) => S(e, 'greedy').maxedEarly)))}）；最后一年手里金币的中位不到 200（现在最多 ${Math.max(...EMPIRES.map((e) => S(e, 'greedy').goldAt[2]!)).toFixed(0)}）。`);
+    console.log('钱花在哪（认真摆，一局平均）：');
+    console.log('帝国      总进账   换牌花的（几次）   花金币升级（几级）   扩地   拆了几座');
+    for (const e of EMPIRES) {
+      const s = S(e, 'greedy');
+      console.log(`${name(e)}  ${s.earned.toFixed(0).padStart(6)}     ${s.spend[0]!.toFixed(0).padStart(5)}（${s.counts[0]!.toFixed(1).padStart(4)}）        ${s.spend[1]!.toFixed(0).padStart(5)}（${s.counts[1]!.toFixed(1).padStart(4)}）     ${s.spend[2]!.toFixed(0).padStart(5)}      ${s.counts[2]!.toFixed(1).padStart(4)}`);
+    }
+    console.log('拆除值多少（同一个机器人，会拆 − 不拆；不拆的那个岛摆满之后放不下的牌只能卖）：');
+    console.log('帝国      标准：会拆   不拆    差 | 神王：会拆   不拆    差 | 不拆的机器人（标准）：最后一年手里的金币（中位）  第 10 年之前升满的局');
+    for (const e of EMPIRES) {
+      const a = S(e, 'greedy'), b = S(e, 'nodemolish'), c = S(e, 'greedy', 1), d = S(e, 'nodemolish', 1);
+      console.log(`${name(e)}       ${pct(a.win)}   ${pct(b.win)}  ${((a.win - b.win) * 100).toFixed(0).padStart(3)} 点 |      ${pct(c.win)}   ${pct(d.win)}  ${((c.win - d.win) * 100).toFixed(0).padStart(3)} 点 |                        ${b.goldAt[2]!.toFixed(0).padStart(5)}                              ${pct(b.maxedEarly)}`);
+    }
+    console.log(`四个帝国合计：标准 ${((all('greedy', (s) => s.win) - all('nodemolish', (s) => s.win)) * 100).toFixed(0)} 点，神王 ${((all('greedy', (s) => s.win, 1) - all('nodemolish', (s) => s.win, 1)) * 100).toFixed(0)} 点。`);
   }
 }

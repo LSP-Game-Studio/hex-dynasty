@@ -9,8 +9,9 @@ import type { Vec3 } from '@dream/format';
 import { cell, createCanvasMeasure, createUi } from '@dream/ui';
 import type { Rgba, SpriteInfo, Ui, UiProbe } from '@dream/ui';
 import {
-  BATTLE_DT, CARD, DIFFICULTY, EMPIRE, TIER_NAME, TRAITS, TUNE, beginBattle, bestRotFor, bestSpot, canMerge, canMove, canPlace, castMiracle, cloneBoard, createBattle, createMeta, createRng, createRun, endBattle, evalPlayer,
-  evalRival, expand, growRival, hpShare, merge, move, parseMeta, place, playerTier, preset, previewPlace, recordRun, redraw, rivalTier, rotChoices, rotate, sell, serializeMeta, setTarget, stepBattle, takeLoot,
+  BATTLE_DT, CARD, DIFFICULTY, EMPIRE, TIER_NAME, TRAITS, TUNE, beginBattle, bestRotFor, bestSpot, canDemolish, canMerge, canMove, canPlace, castMiracle, cloneBoard, createBattle, createMeta, createRng, createRun, demolish, demolishRefund,
+  endBattle, evalPlayer,
+  evalRival, expand, growRival, hpShare, merge, mergeRefund, move, parseMeta, redrawCost, upgradeCost, place, playerTier, preset, previewPlace, recordRun, redraw, rivalTier, rotChoices, rotate, sell, serializeMeta, setTarget, stepBattle, takeLoot,
   traitCount, upgrade,
 } from '@hex/kernel';
 import type { Battle, CardType, Cascade, Empire, Eval, Meta, Pulse, Report, Rival, Run, Trait } from '@hex/kernel';
@@ -109,6 +110,8 @@ export class Game implements HudHost {
   rivalEv: Eval[] = [];
   selectedCard = 0;
   selectedHex = -1;
+  /** 点了一次「拆除」、等着再点一次确认的那一格（-1 = 没有） */
+  demolishArmed = -1;
   hoverHex = -1;
   dragging = -1;
   scouting = false;
@@ -311,7 +314,8 @@ export class Game implements HudHost {
       if (this.dragging >= 0) {
         color = canMerge(run, this.dragging, this.hoverHex) ? [1.2, 0.95, 0.3] : canMove(run, this.dragging, this.hoverHex) ? [0.4, 1, 0.5] : [1, 0.35, 0.3];
       } else if (card !== undefined && canPlace(run, this.selectedCard, this.hoverHex)) {
-        const fresh = run.board.hexes[this.hoverHex]!.card === null;
+        const hx = run.board.hexes[this.hoverHex]!;
+        const fresh = hx.card === null;
         const oriented = fresh && CARD[card.type].orient !== 'none';
         if (!this.rotManual || !oriented) this.placeRot = bestRotFor(run, this.selectedCard, this.hoverHex);
         const after = previewPlace(run, this.selectedCard, this.hoverHex, this.placeRot);
@@ -327,7 +331,7 @@ export class Game implements HudHost {
           });
           this.preview = {
             hex: this.hoverHex, x: p.x / u, y: p.y / u, dPower: after.power - ev.power, dGold: after.gold - ev.gold, dOracle: after.oracle - ev.oracle, dUnits: after.units - ev.units,
-            dActs: after.cascade.acts.reduce((s, a) => s + a, 0) - ev.cascade.acts.reduce((s, a) => s + a, 0), upgrade: !fresh, oriented, traits: TRAITS.filter((t) => gained.has(t)),
+            dActs: after.cascade.acts.reduce((s, a) => s + a, 0) - ev.cascade.acts.reduce((s, a) => s + a, 0), upgrade: !fresh, half: !fresh && hx.level >= 2 && !hx.half, oriented, traits: TRAITS.filter((t) => gained.has(t)),
           };
           this.previewEv = after;
         }
@@ -358,10 +362,12 @@ export class Game implements HudHost {
           hex: i, x: p.x / u, y: p.y / u, acts, changed: this.screen === 'build' && this.previewEv !== null && acts !== ev.cascade.acts[i],
           traits: this.screen === 'ritual' || tr === null || traitCount(tr) === 0 ? [] : TRAITS.filter((t) => tr[t] > 0),
           stack: card !== undefined && built && h.card === card.type && canPlace(run, this.selectedCard, i),
+          half: built && h.half === true,
+          stackHalf: built && h.level >= 2 && h.half !== true,
         });
       }
     }
-    const sig = chips.map((c) => `${c.hex}:${Math.round(c.x)},${Math.round(c.y)},${c.acts},${c.changed ? 1 : 0},${c.traits.join('')},${c.stack ? 1 : 0}`).join('|');
+    const sig = chips.map((c) => `${c.hex}:${Math.round(c.x)},${Math.round(c.y)},${c.acts},${c.changed ? 1 : 0},${c.traits.join('')},${c.stack ? 1 : 0}${c.half ? 'h' : ''}${c.stackHalf ? 's' : ''}`).join('|');
     if (sig !== this.chipSig) {
       this.chipSig = sig;
       this.chips = chips;
@@ -396,6 +402,7 @@ export class Game implements HudHost {
   private clickHex(hex: number): void {
     const run = this.run;
     if (run === null || this.screen !== 'build' || this.scouting) return;
+    this.demolishArmed = -1;
     if (hex < 0) {
       this.selectedHex = -1;
       this.refresh(false);
@@ -404,19 +411,22 @@ export class Game implements HudHost {
     const card = run.hand[this.selectedCard];
     if (card !== undefined && canPlace(run, this.selectedCard, hex)) {
       const stacked = run.board.hexes[hex]!.card !== null;
+      const levelWas = run.board.hexes[hex]!.level;
       const before = this.ev?.cascade.acts.reduce((s, a) => s + a, 0) ?? 0;
       const rot = stacked ? 0 : this.rotManual && this.hoverHex === hex ? this.placeRot : bestRotFor(run, this.selectedCard, hex);
       place(run, this.selectedCard, hex, rot);
       this.selectedHex = -1;
       this.rotManual = false;
-      this.sound.cue(stacked ? 'upgrade' : 'place');
-      this.world.celebrate(hex, PAL[run.empire].glow, stacked);
+      const halfOnly = stacked && run.board.hexes[hex]!.level === levelWas;
+      this.sound.cue(stacked && !halfOnly ? 'upgrade' : 'place');
+      this.world.celebrate(hex, PAL[run.empire].glow, stacked && !halfOnly);
       this.refresh();
       const after = this.ev?.cascade.acts.reduce((s, a) => s + a, 0) ?? 0;
       if (after > before) {
         this.sound.cue('chain');
         this.say(`⚡ 连锁 +${after - before}：开战前多点亮 ${after - before} 次`, C.green, 2.4);
-      } else if (stacked) this.say(`${CARD[card.type].name}升到 ${run.board.hexes[hex]!.level} 级`, C.brass, 1.6);
+      } else if (halfOnly) this.say(`${CARD[card.type].name}攒了半级：再叠一张同名牌升到三级`, C.brass, 2.2);
+      else if (stacked) this.say(`${CARD[card.type].name}升到 ${run.board.hexes[hex]!.level} 级`, C.brass, 1.6);
       return;
     }
     this.selectedHex = this.selectedHex === hex ? -1 : hex;
@@ -429,12 +439,13 @@ export class Game implements HudHost {
     if (run === null || this.screen !== 'build' || to < 0 || from === to) return false;
     if (canMerge(run, from, to)) {
       const name = CARD[run.board.hexes[to]!.card!].name;
+      const back = mergeRefund(run, from, to);
       merge(run, from, to);
       this.sound.cue('merge');
       this.world.celebrate(to, [1, 0.8, 0.3], true);
       this.selectedHex = to;
       this.refresh();
-      this.say(`两座并成一座：${name}升到 ${run.board.hexes[to]!.level} 级，空出一格`, C.brass, 2.4);
+      this.say(`两座并成一座：${name}升到 ${run.board.hexes[to]!.level} 级，空出一格${back > 0 ? `；攒着的半级折成 ${back} 金币` : ''}`, C.brass, 2.4);
       return true;
     }
     if (canMove(run, from, to)) {
@@ -642,6 +653,10 @@ export class Game implements HudHost {
     const run = this.run;
     const n = typeof arg === 'number' ? arg : Number(arg);
     this.sound.unlock();
+    if (name !== 'demolish' && this.demolishArmed >= 0) {
+      this.demolishArmed = -1;
+      this.dirty = true;
+    }
     switch (name) {
       case 'help':
         this.help = !this.help;
@@ -746,6 +761,32 @@ export class Game implements HudHost {
         this.world.celebrate(n, PAL[run.empire].glow);
         this.refresh();
         return true;
+      case 'demolish': {
+        // 两步：头一次只是问一句，再点一次才真拆
+        if (this.screen !== 'build' || this.scouting || !canDemolish(run, n)) {
+          this.demolishArmed = -1;
+          this.sound.cue('error');
+          this.dirty = true;
+          return false;
+        }
+        const what = CARD[run.board.hexes[n]!.card!].name;
+        const back = demolishRefund(run, n);
+        if (this.demolishArmed !== n) {
+          this.demolishArmed = n;
+          this.selectedHex = n;
+          this.sound.cue('click');
+          this.say(`再点一次「确定拆」：拆掉${what}，退 ${back} 金币，这一格空出来。Esc 取消。`, C.orange, 4);
+          this.dirty = true;
+          return true;
+        }
+        this.demolishArmed = -1;
+        demolish(run, n);
+        this.sound.cue('demolish');
+        this.selectedHex = -1;
+        this.refresh();
+        this.say(`拆了${what}：退 ${back} 金币，空出一格`, C.brass, 2.2);
+        return true;
+      }
       case 'rotate':
         if (this.screen !== 'build' || !rotate(run, n)) return false;
         this.sound.cue('rotate');
@@ -913,6 +954,7 @@ export class Game implements HudHost {
 
   private cancel(): void {
     if (this.help) this.help = false;
+    else if (this.demolishArmed >= 0) this.demolishArmed = -1;
     else if (this.dragging >= 0) {
       this.dragging = -1;
       this.down = null;
@@ -952,6 +994,7 @@ export class Game implements HudHost {
       if (code === 'KeyX') return void this.act('redraw');
       if (code === 'KeyR') return void (this.selectedHex >= 0 ? this.act('rotate', this.selectedHex) : this.act('spin'));
       if (code === 'KeyU' && this.selectedHex >= 0) return void this.act('upgrade', this.selectedHex);
+      if ((code === 'Delete' || code === 'Backspace') && this.selectedHex >= 0) return void this.act('demolish', this.selectedHex);
     } else if (this.screen === 'battle') {
       if (code === 'Space') this.act('miracle');
       else if (code === 'KeyF') this.act('speed');
@@ -973,13 +1016,13 @@ export class Game implements HudHost {
         const run = this.run, b = this.battle, ev = this.ev;
         return {
           screen: this.screen, help: this.help, scouting: this.scouting, selectedCard: this.selectedCard, selectedHex: this.selectedHex, hoverHex: this.hoverHex, dragging: this.dragging,
-          preview: this.preview, placeRot: this.placeRot, chips: this.chips, ritual: this.ritual, toast: this.toast?.text ?? null, speed: this.speed,
+          preview: this.preview, placeRot: this.placeRot, demolishArmed: this.demolishArmed, chips: this.chips, ritual: this.ritual, toast: this.toast?.text ?? null, speed: this.speed,
           unlocked: this.meta.unlocked, best: this.meta.best, saved: this.meta.run !== null,
           run: run === null ? null : {
             empire: run.empire, diff: run.diff, phase: run.phase, year: run.year, wins: run.wins, losses: run.losses, hearts: run.hearts, gold: run.gold, oracle: run.oracle, tier: playerTier(run), target: run.target,
-            hand: run.hand.map((x) => x.type), redraws: run.redraws, moved: run.moved, expands: run.expands, loot: run.loot?.map((x) => x.type) ?? null,
+            hand: run.hand.map((x) => x.type), redraws: run.redraws, redrawCost: redrawCost(run), moved: run.moved, expands: run.expands, loot: run.loot?.map((x) => x.type) ?? null,
             rivals: run.rivals.map((x, i) => ({ empire: x.empire, walls: x.walls, tier: rivalTier(x), power: (this.rivalEv[i]?.power ?? 0) * DIFFICULTY[run.diff]!.stat })),
-            hexes: run.board.hexes.map((h) => ({ terrain: h.terrain, unlocked: h.unlocked, card: h.card, level: h.level, rot: h.rot, buildable: h.terrain !== 'mountain' })),
+            hexes: run.board.hexes.map((h, i) => ({ terrain: h.terrain, unlocked: h.unlocked, card: h.card, level: h.level, half: h.half === true, rot: h.rot, buildable: h.terrain !== 'mountain', upgradeCost: Number.isFinite(upgradeCost(run, i)) ? upgradeCost(run, i) : null, refund: demolishRefund(run, i) })),
           },
           ev: ev === null ? null : {
             power: ev.power, units: ev.units, gold: ev.gold, oracle: ev.oracle, acts: ev.cascade.acts, waves: ev.cascade.waves, walls: ev.cascade.walls, links: ev.cascade.links,

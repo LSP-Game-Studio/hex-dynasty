@@ -11,7 +11,7 @@
 import { bar, box, col, image, row, text } from '@dream/ui';
 import type { Cell, Layout, Look, Rgba, UiNode } from '@dream/ui';
 import {
-  CARD, DIFFICULTY, EMPIRE, EMPIRES, MAX_LEVEL, ROLE_NAME, TERRAIN, TIER_NAME, TRAIT, TRAITS, TUNE, WINS_NEEDED, arcOf, expandCost, moveCost, playerTier, redrawCost, rivalTier, traitCount, upgradeCost,
+  CARD, DIFFICULTY, EMPIRE, EMPIRES, MAX_LEVEL, ROLE_NAME, TERRAIN, TIER_NAME, TRAIT, TRAITS, TUNE, WINS_NEEDED, arcOf, canDemolish, demolishRefund, expandCost, moveCost, playerTier, redrawCost, redrawPrice, rivalTier, traitCount, upgradeCost,
 } from '@hex/kernel';
 import type { Battle, CardType, Empire, Eval, Meta, Report, Run, Trait, UnitKind } from '@hex/kernel';
 import { C, CARD_ICON, EMP_ICON, EMP_UI, ROLE_UI, TERRAIN_UI, TRAIT_GLYPH, TRAIT_UI, font, num } from './theme';
@@ -36,6 +36,8 @@ export interface Preview {
   /** 放下去之后全岛多点亮几次 */
   dActs: number;
   upgrade: boolean;
+  /** 叠上去只攒半级（二级的建筑：再来一张才到三级） */
+  half: boolean;
   /** 这张牌有朝向（能按 R 转） */
   oriented: boolean;
   /** 放下去之后有建筑新吃到的词条 */
@@ -52,6 +54,10 @@ export interface Chip {
   traits: Trait[];
   /** 手里这张牌叠上去能升级 */
   stack: boolean;
+  /** 这座二级建筑已经攒了半级 */
+  half: boolean;
+  /** 手里这张牌叠上去只攒半级（它是二级、还没攒过） */
+  stackHalf: boolean;
 }
 
 export interface HudHost {
@@ -69,6 +75,8 @@ export interface HudHost {
   hoverHex: number;
   /** 正拖着的那一格（-1 = 没在拖） */
   dragging: number;
+  /** 点了一次「拆除」、等着确认的那一格（-1 = 没有） */
+  demolishArmed: number;
   scouting: boolean;
   preview: Preview | null;
   chips: Chip[];
@@ -152,7 +160,8 @@ function cardTags(d: CardType, size = 10.5): UiNode[] {
 }
 const signed = (v: number, unit = ''): string => `${v >= 0 ? '+' : '−'}${num(Math.abs(v))}${unit}`;
 const hearts = (n: number): string => '♥'.repeat(Math.max(0, n)) + '♡'.repeat(Math.max(0, TUNE.hearts - n));
-const stars = (n: number): string => '★'.repeat(n) + '☆'.repeat(MAX_LEVEL - n);
+/** 等级的星：攒着半级的二级建筑第三颗星是半颗 */
+const stars = (n: number, half = false): string => '★'.repeat(n) + (half && n < MAX_LEVEL ? '◐' + '☆'.repeat(MAX_LEVEL - n - 1) : '☆'.repeat(MAX_LEVEL - n));
 
 // ───────────────────────── 标题 ─────────────────────────
 
@@ -264,12 +273,13 @@ function hexPanel(h: HudHost, run: Run, ev: Eval): UiNode | null {
       row({ layout: { gap: 10, align: 'center' } }, [
         art(h, d, 52),
         col({ layout: { gap: 3, grow: 1 } }, [
-          row({ layout: { gap: 6, align: 'center' } }, [T(def.name, 16.5, C.ink, 800, { id: 'hex-name', wrap: false }), ...(d === 'capital' ? [] : [T(stars(hex.level), 13, C.brass, 700, { id: 'hex-level', wrap: false })])]),
+          row({ layout: { gap: 6, align: 'center' } }, [T(def.name, 16.5, C.ink, 800, { id: 'hex-name', wrap: false }), ...(d === 'capital' ? [] : [T(stars(hex.level, hex.half === true), 13, C.brass, 700, { id: 'hex-level', wrap: false })])]),
           row({ layout: { gap: 4 } }, cardTags(d, 11)),
         ]),
       ]),
     );
     const lines: string[] = [];
+    if (hex.half === true) lines.push('攒了半级：再叠一张同名牌升到三级');
     if (st != null) {
       if (acts > 0) lines.push(`开战前被点亮 ⚡${acts} 次${acts >= 4 ? '（满了）' : ''}`);
       const s = st.squad >= 0 ? ev.squads[st.squad]! : null;
@@ -294,14 +304,18 @@ function hexPanel(h: HudHost, run: Run, ev: Eval): UiNode | null {
     }
     if (picked && d !== 'capital') {
       const uc = upgradeCost(run, i);
+      const armed = h.demolishArmed === i;
+      const back = demolishRefund(run, i);
       kids.push(gap(2));
       kids.push(row({ layout: { gap: 6 } }, [
         button('btn-upgrade', hex.level >= MAX_LEVEL ? '已满级' : '升一级', () => h.act('upgrade', i), { disabled: hex.level >= MAX_LEVEL || run.gold < uc, grow: 1, sub: hex.level >= MAX_LEVEL ? '—' : `${uc} 金币 · U` }),
         ...(def.orient !== 'none' ? [button('btn-rotate', def.orient === 'link' ? '换一座连' : '转向', () => h.act('rotate', i), { grow: 1, sub: 'R' })] : []),
       ]));
+      // 拆除：头一次点只是问一句（按钮变红），再点一次才真拆
+      if (canDemolish(run, i)) kids.push(button('btn-demolish', armed ? `确定拆？再点一次（退 ${back} 金币）` : `拆除：退 ${back} 金币 · Del`, () => h.act('demolish', i), { kind: armed ? 'danger' : 'plain', h: 30, size: 12.5 }));
       const mc = moveCost(run);
-      kids.push(T(`拖到同名同级的建筑上：并成高一级的。拖到空地上：移位（${mc === 0 ? '今年头一次免费' : `${mc} 金币`}）。`, 12, C.inkDim));
-    } else if (d !== 'capital') kids.push(T('点一下选中它：升级、转向。按住拖：合并、移位。', 12, C.inkDim));
+      kids.push(T(armed ? `每张叠进去的牌退 ${TUNE.demolishGold} 金币，这一格空出来。Esc 取消。` : `拖到同名同级的建筑上：并成高一级的。拖到空地上：移位（${mc === 0 ? '今年头一次免费' : `${mc} 金币`}）。`, 12, armed ? C.orange : C.inkDim));
+    } else if (d !== 'capital') kids.push(T('点一下选中它：升级、转向、拆除。按住拖：合并、移位。', 12, C.inkDim));
   }
   return panel({ id: 'hexpanel', layout: { width: 270, inset: { left: 16, top: 312 }, gap: 6 } }, kids);
 }
@@ -324,7 +338,7 @@ function handBar(h: HudHost, run: Run): UiNode {
   const rc = redrawCost(run);
   const side = col({ layout: { gap: 6, width: 176, shrink: 0 } }, [
     row({ layout: { gap: 6 } }, [
-      button('btn-redraw', '换牌', () => h.act('redraw'), { disabled: rc === null || run.gold < rc, grow: 1, h: 44, size: 14, sub: rc === null ? '今年换完了' : `${rc} 金币` }),
+      button('btn-redraw', '换牌', () => h.act('redraw'), { disabled: rc === null || run.gold < rc, grow: 1, h: 44, size: 14, sub: rc === null ? '—' : `${rc} 金币 · X` }),
       button('btn-sell', '卖牌', () => h.act('sell'), { disabled: run.hand[h.selectedCard] === undefined, w: 62, h: 44, size: 14, sub: `+${TUNE.sellGold}` }),
     ]),
     button('btn-battle', '开战', () => h.act('battle'), { kind: 'primary', h: 60, size: 20, sub: '空格' }),
@@ -334,7 +348,7 @@ function handBar(h: HudHost, run: Run): UiNode {
 
 function previewTip(p: Preview): UiNode {
   const line = (k: string, v: number, color: Rgba, unit = ''): UiNode[] => (Math.round(v) === 0 ? [] : [row({ layout: { justify: 'between', gap: 14 } }, [T(k, 12.5, C.inkSoft, 400, { wrap: false }), T(signed(v, unit), 13, v >= 0 ? color : C.red, 700, { wrap: false })])]);
-  const kids: UiNode[] = [T(p.upgrade ? '叠上去升一级' : '放在这里', 12.5, C.ink, 700), ...line('战力', p.dPower, C.green), ...line('人数', p.dUnits, C.ink), ...line('金币 / 年', p.dGold, C.brass), ...line('神谕 / 年', p.dOracle, C.cyan)];
+  const kids: UiNode[] = [T(p.half ? '叠上去：攒半级' : p.upgrade ? '叠上去升一级' : '放在这里', 12.5, C.ink, 700), ...(p.half ? [T('眼下不变强；再叠一张同名牌升到三级', 11.5, C.inkSoft)] : []), ...line('战力', p.dPower, C.green), ...line('人数', p.dUnits, C.ink), ...line('金币 / 年', p.dGold, C.brass), ...line('神谕 / 年', p.dOracle, C.cyan)];
   if (p.dActs !== 0) kids.push(T(`⚡ 连锁 ${signed(p.dActs)} 次`, 13, p.dActs > 0 ? C.green : C.red, 800, { id: 'preview-acts' }));
   if (p.traits.length > 0) kids.push(row({ layout: { gap: 4, align: 'center' } }, [T('新词条', 12, C.inkSoft), ...p.traits.map((t) => tag(TRAIT_GLYPH[t], TRAIT_UI[t], 11))]));
   if (p.oriented) kids.push(T('R 转向（先给了最好的）', 11.5, C.inkDim));
@@ -346,7 +360,8 @@ function chipRow(c: Chip): UiNode {
   const kids: UiNode[] = [];
   const chip = (s: string, color: Rgba, strong: boolean, id?: string): UiNode =>
     box({ ...(id !== undefined ? { id } : {}), layout: { padding: [1, 5], shrink: 0 }, look: { fill: strong ? [color[0], color[1], color[2], 0.95] : [0.05, 0.04, 0.03, 0.82], radius: 5, border: { width: 1, color } } }, [T(s, 11.5, strong ? C.brassInk : color, 800, { wrap: false })]);
-  if (c.stack) kids.push(chip('⬆ 升级', C.brass, true, `stack-${c.hex}`));
+  if (c.stack) kids.push(chip(c.stackHalf ? '⬆ 攒半级' : '⬆ 升级', C.brass, true, `stack-${c.hex}`));
+  if (c.half) kids.push(chip('★★◐', C.brass, false, `half-${c.hex}`));
   if (c.acts > 0) kids.push(chip(`⚡×${c.acts}${c.acts >= 4 ? ' 满' : ''}`, c.changed ? C.green : C.brass, c.changed, `acts-${c.hex}`));
   for (const t of c.traits) kids.push(chip(TRAIT_GLYPH[t], TRAIT_UI[t], false));
   return row({ key: `chip-${c.hex}`, layout: { inset: { left: Math.round(c.x - 60), top: Math.round(c.y - 9) }, width: 120, justify: 'center', gap: 2 } }, kids);
@@ -354,7 +369,7 @@ function chipRow(c: Chip): UiNode {
 
 function build(h: HudHost, run: Run, ev: Eval): UiNode[] {
   const kids: UiNode[] = [];
-  if (!h.scouting) for (const c of h.chips) if (c.stack || c.acts > 0 || c.traits.length > 0) kids.push(chipRow(c));
+  if (!h.scouting) for (const c of h.chips) if (c.stack || c.half || c.acts > 0 || c.traits.length > 0) kids.push(chipRow(c));
   kids.push(ledger(h, run, ev), rivalPanel(h, run, ev));
   const hp = h.scouting ? null : hexPanel(h, run, ev);
   if (hp !== null) kids.push(hp);
@@ -474,10 +489,11 @@ function helpPanel(h: HudHost): UiNode {
     line('军阵', '校场、兵营、箭楼、巨像工坊这些每被点一次就更强一截（多出兵、多一层甲、多一道雷……）。一座建筑一次最多被点 4 次。', ROLE_UI.finisher),
     line('异变', '铸坊、金字塔、陵墓、火山炉、雷神殿给邻格的兵加词条：重甲、日炎、绷带复生、锯刃血爆、连锁闪电。别国的牌放到你的岛上照样生效。', ROLE_UI.mutator),
     line('看哪里', '选一张牌指着一格：建筑头顶的 ⚡×N 就是放下去之后各自被点几次，绿的是变多了的；头顶冒 ⬆ 的是能叠上去升级的同名建筑。'),
-    line('金币', `换牌、扩地、把建筑升一级（每座最高三级）。同名牌叠上去、两座同名同级的拖到一起，也升一级，不花钱。`),
+    line('金币', `换牌（不限次数：头一次 ${redrawPrice(0)}，之后每次 ×${TUNE.redrawGrow}，过年归零）、扩地、把建筑升一级。岛摆满了：选中一座建筑拆掉它（每张叠进去的牌退 ${TUNE.demolishGold} 金币），腾出格子放别的。`),
+    line('升级', '每座最高三级，三级一共要四张牌：叠一张同名牌到二级；二级上再叠一张先攒半级（★★◐），第二张才到三级。两座同名同级的拖到一起也升一级。这些都不花钱。'),
     line('神谕', `祭坛和王城每年出神谕。攒到 ${TUNE.tierAt[0]} 全国飞升到「${TIER_NAME[1]}」，攒到 ${TUNE.tierAt[1]} 到「${TIER_NAME[2]}」：所有的兵和支援都上一个台阶。`),
     line('输赢', `每个对手 ${TUNE.walls} 道墙，赢一场拆一道；十二场全胜就统一。输一场丢一颗心（共 ${TUNE.hearts} 颗），但那一年对手不长。`),
-    line('操作', '1–6 选牌，点格子放下（有朝向的牌放之前按 R 转）；点建筑选中：U 升级、R 转向；按住建筑拖：合并 / 移位；空格开战、放神迹；F 倍速；右键 / Esc 取消；M 静音。'),
+    line('操作', '1–6 选牌，点格子放下（有朝向的牌放之前按 R 转）；点建筑选中：U 升级、R 转向、Del 拆除（点两次）；按住建筑拖：合并 / 移位；X 换牌；空格开战、放神迹；F 倍速；右键 / Esc 取消；M 静音。'),
     row({ layout: { justify: 'end' } }, [button('btn-close', '明白了', () => h.act('help'), { kind: 'primary', w: 130, sub: 'Esc' })]),
   ]));
 }

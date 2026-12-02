@@ -45,6 +45,8 @@ export function parseMeta(text: string | null): Meta | null {
     for (const d of EMPIRES) if (typeof m.best[d] !== 'number') return null;
     m.unlocked = Math.max(0, Math.min(DIFFICULTY.length - 1, Math.floor(m.unlocked)));
     if (m.run !== null && (m.run.v !== 2 || m.run.phase !== 'build' || !Array.isArray(m.run.board?.hexes))) m.run = null;
+    // 加"半级"之前存下的局：没有这一项的当作没攒
+    if (m.run !== null) for (const b of [m.run.board, ...m.run.rivals.map((x) => x.board)]) for (const h of b.hexes) h.half = h.half === true;
     return m;
   } catch {
     return null;

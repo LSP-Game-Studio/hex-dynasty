@@ -25,6 +25,16 @@ describe('验收的方向', () => {
     expect(s.matchedSeconds).toBeGreaterThan(10);
     expect(s.quick).toBeLessThan(0.05);
   });
+  it('认真摆的会拆建筑、钱花得出去，岛不会早早升满', () => {
+    const s = summarize(runs('qin', GREEDY, 16));
+    // 一局平均拆了几座、换了几次牌
+    expect(s.counts[2]).toBeGreaterThan(1);
+    expect(s.counts[0]).toBeGreaterThan(5);
+    // 第 10 年之前整座岛就全是三级的局是少数；最后一年手里没有攒下几百金币
+    expect(s.maxedEarly).toBeLessThan(0.3);
+    expect(s.goldAt[2]).toBeLessThan(300);
+    expect(s.spent).toBeGreaterThan(0.7);
+  });
   it('同一个种子同一局', () => {
     expect(playRun(4242, 'qin', 1, COMBO)).toEqual(playRun(4242, 'qin', 1, COMBO));
   });

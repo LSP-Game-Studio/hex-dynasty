@@ -152,10 +152,10 @@ export interface DifficultyDef {
   oracle: number;
 }
 export const DIFFICULTY: readonly DifficultyDef[] = [
-  { name: '标准', tip: '给第一次上手的人：对手起手少、头几年长得慢', head: 3, perYear: 3.4, pace: [0.9, 1.0, 1.05, 1.1, 1.15, 1.2, 1.2, 1.1, 0.9, 0.7, 0.5, 0.4, 0.3, 0.3], skill: 0.6, stat: 1.0, oracle: 0.9 },
-  { name: '神王', tip: '对手起手多、长得快，也会摆连锁阵型', head: 4.5, perYear: 3.6, pace: [1.3, 1.3, 1.3, 1.25, 1.2, 1.15, 1.1, 1, 0.9, 0.8, 0.7, 0.6, 0.6, 0.6], skill: 0.9, stat: 1.0, oracle: 1.0 },
-  { name: '神王·贰', tip: '对手每张牌都挑最好的格子，兵更硬', head: 5, perYear: 3.9, pace: [1.3, 1.3, 1.3, 1.25, 1.2, 1.15, 1.1, 1, 0.9, 0.8, 0.7, 0.6, 0.6, 0.6], skill: 1.0, stat: 1.1, oracle: 1.0 },
-  { name: '神王·叁', tip: '满过载的诸神阵型', head: 5.5, perYear: 4.2, pace: [1.3, 1.3, 1.3, 1.25, 1.2, 1.15, 1.1, 1, 0.9, 0.8, 0.7, 0.6, 0.6, 0.6], skill: 1.0, stat: 1.22, oracle: 1.1 },
+  { name: '标准', tip: '给第一次上手的人：对手起手少、头几年长得慢', head: 3, perYear: 3.4, pace: [0.9, 1.0, 1.05, 1.1, 1.1, 1.15, 1.15, 1.05, 0.85, 0.6, 0.4, 0.3, 0.25, 0.25], skill: 0.6, stat: 1.0, oracle: 0.9 },
+  { name: '神王', tip: '对手起手多、长得快，也会摆连锁阵型', head: 4.5, perYear: 3.6, pace: [1.3, 1.3, 1.3, 1.35, 1.5, 1.65, 1.8, 1.9, 2.0, 2.1, 2.2, 2.3, 2.3, 2.3], skill: 0.9, stat: 1.0, oracle: 1.0 },
+  { name: '神王·贰', tip: '对手每张牌都挑最好的格子，兵更硬', head: 5, perYear: 3.9, pace: [1.3, 1.3, 1.3, 1.35, 1.5, 1.65, 1.8, 1.9, 2.0, 2.1, 2.2, 2.3, 2.3, 2.3], skill: 1.0, stat: 1.1, oracle: 1.0 },
+  { name: '神王·叁', tip: '满过载的诸神阵型', head: 5.5, perYear: 4.2, pace: [1.3, 1.3, 1.3, 1.35, 1.5, 1.65, 1.8, 1.9, 2.0, 2.1, 2.2, 2.3, 2.3, 2.3], skill: 1.0, stat: 1.22, oracle: 1.1 },
 ];
 
 /** 升星：一级、二级、三级的产出倍数 */
@@ -170,15 +170,17 @@ export const TUNE = {
   rivalRally: 1.0,
   drawPerYear: 3,
   handCap: 6,
-  /** 每年最多换几次牌，第 n 次换牌的价 */
-  redrawMax: 2,
-  redrawCost: [10, 22],
+  /** 换牌不限次数，一年之内越换越贵：头一次这么多，之后每换一次价钱乘 redrawGrow，过年归零 */
+  redrawCost: 15,
+  redrawGrow: 3,
   expandCost: [20, 35, 50, 70],
   /** 每年头一次移位免费，之后每次这么多 */
   moveCost: 8,
   /** 花金币把一座建筑升一级（1→2、2→3）；同名牌叠上去、两座同级的并在一起也升级，不花钱 */
   levelCost: [60, 130],
   sellGold: 5,
+  /** 拆掉一座建筑，每张叠进去的牌退这么多（一级 1 张、二级 2 张、三级 4 张、攒着的半级 1 张） */
+  demolishGold: 5,
   /** 抽牌权重：通用牌、自己帝国的专属牌 */
   deckWeight: { farm: 2.2, bronze: 1.6, barracks: 3, tower: 1.6, altar: 1.3, market: 1.6 } as Record<string, number>,
   empireWeight: 1.25,
@@ -239,7 +241,7 @@ export const TUNE = {
   jaguarHp: 0.72,
   jaguarDmg: 1.15,
   jaguarCharge: 0.25,
-  hopliteCount: 3,
+  hopliteCount: 3.5,
   hopliteHp: 2.5,
   hopliteDmg: 1.2,
   hopliteBlock: 0.5,
@@ -254,8 +256,8 @@ export const TUNE = {
   arkCap: 12,
   arkShield: 0.02,
   /** 羽蛇：祭品越多越强（按祭品数的平方根）；多被点一次再强这么多；被点到两次以上召第二条 */
-  serpentOffering: 0.28,
-  serpentCharge: 0.12,
+  serpentOffering: 0.24,
+  serpentCharge: 0.08,
   bloodTake: 0.3,
   /** 巨像：每层青铜（每点充能）强这么多 */
   colossusLayer: 0.24,
@@ -274,7 +276,7 @@ export const TUNE = {
   pyramidDmg: 22,
   pyramidPeriod: 4,
   pyramidCharge: 0.28,
-  thunderDmg: 100,
+  thunderDmg: 115,
   thunderSplash: 1.3,
 
   // ── 词条 ──

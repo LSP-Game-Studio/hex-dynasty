@@ -10,6 +10,8 @@ export interface Hex {
   unlocked: boolean;
   card: CardType | null;
   level: number;
+  /** 二级的建筑上已经叠了一张同名牌、攒着半级（再来一张升三级）。只在 level = 2 时可能为真 */
+  half: boolean;
   /** 朝向：有朝向的建筑是 0–5（六个方向）；星环塔是它连着的那一格的编号（-1 = 自动挑） */
   rot: number;
 }
@@ -88,7 +90,7 @@ export function generateBoard(r: Rng): Board {
   const ring2 = shuffleInPlace(r, ['plains', 'plains', 'forest', 'forest', 'river', 'river', 'ore', 'ore', 'volcano', 'volcano', 'mountain', 'mountain'] as Terrain[]);
   for (let i = 0; i < HEX_COUNT; i++) {
     const ring = HEX_RING[i]!;
-    hexes.push({ terrain: ring === 0 ? 'plains' : ring === 1 ? ring1[i - 1]! : ring2[i - 7]!, unlocked: ring <= 1, card: null, level: 0, rot: 0 });
+    hexes.push({ terrain: ring === 0 ? 'plains' : ring === 1 ? ring1[i - 1]! : ring2[i - 7]!, unlocked: ring <= 1, card: null, level: 0, half: false, rot: 0 });
   }
   hexes[0]!.card = 'capital';
   hexes[0]!.level = 1;
@@ -103,6 +105,19 @@ export function generateBoard(r: Rng): Board {
   hexes[best]!.card = 'barracks';
   hexes[best]!.level = 1;
   return { hexes };
+}
+
+/** 把一格清空（地形和开没开不动） */
+export function clearHex(h: Hex): void {
+  h.card = null;
+  h.level = 0;
+  h.half = false;
+  h.rot = 0;
+}
+/** 这座建筑是几张牌叠出来的：一级 1 张、二级 2 张、三级 4 张，攒着的半级再算 1 张 */
+export function cardsIn(h: Hex): number {
+  if (h.card === null || h.level <= 0) return 0;
+  return (h.level >= 3 ? 4 : h.level) + (h.half ? 1 : 0);
 }
 
 export function cloneBoard(b: Board): Board {

@@ -1,7 +1,7 @@
 // 声音：全部现合成（WebAudio），没有素材也能跑；assets/audio/ 下有生成的音效时，同名的那一条改放生成的。
 // 战场上同一种声音挨得太近会糊成一片，所以每种声音有个最短间隔。
 export type Cue =
-  | 'click' | 'error' | 'place' | 'upgrade' | 'merge' | 'rotate' | 'chain' | 'ascend' | 'redraw' | 'expand' | 'coins' | 'sell' | 'move' | 'loot'
+  | 'click' | 'error' | 'place' | 'upgrade' | 'merge' | 'rotate' | 'chain' | 'ascend' | 'redraw' | 'expand' | 'coins' | 'sell' | 'move' | 'loot' | 'demolish'
   | 'ritual' | 'horn' | 'hit' | 'heavy' | 'death' | 'beam' | 'bolt' | 'zap' | 'burst' | 'revive' | 'block' | 'turn' | 'ready'
   | 'win' | 'lose' | 'victory' | 'defeat';
 export type MiracleKey = 'egypt' | 'aztec' | 'qin' | 'greece';
@@ -230,6 +230,7 @@ export class SynthSound implements Sound {
       case 'expand': this.noise(0.5, 0.16, 80, 700); this.chord([196, 247, 294], 0.45, 'triangle', 0.1, 0.08); break;
       case 'coins': case 'loot': for (let i = 0; i < 5; i++) this.tone(1300 + i * 130, 1650 + i * 120, 0.15, 'sine', 0.09, i * 0.055); break;
       case 'sell': this.tone(1300, 1700, 0.12, 'sine', 0.09); break;
+      case 'demolish': this.tone(150, 45, 0.26, 'triangle', 0.24); this.noise(0.32, 0.16, 90, 1400); this.noise(0.18, 0.08, 600, 3000, 0.1); this.tone(1300, 1700, 0.12, 'sine', 0.07, 0.22); break;
       case 'move': this.noise(0.18, 0.12, 300, 2200); this.tone(240, 180, 0.12, 'triangle', 0.1, 0.06); break;
       case 'ritual': this.tone(98, 98, 0.9, 'sine', 0.2); this.noise(0.5, 0.06, 2000, 7000); break;
       case 'horn': this.tone(110, 146.8, 0.6, 'sawtooth', 0.14); this.tone(164.8, 220, 0.7, 'triangle', 0.16, 0.05); this.noise(0.3, 0.1, 90, 600); break;

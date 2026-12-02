@@ -11,7 +11,7 @@ function host(run: Run | null, screen: Screen, over: Partial<HudHost> = {}): Hud
   return {
     screen, help: false, meta: createMeta(), run, battle: null, report: null,
     ev: run !== null ? evalPlayer(run) : null, rivalEv: run !== null ? run.rivals.map((_, i) => evalRival(run, i)) : [],
-    selectedCard: 0, selectedHex: -1, hoverHex: -1, dragging: -1, scouting: false, preview: null, chips: [], ritual: null, toast: null,
+    selectedCard: 0, selectedHex: -1, hoverHex: -1, dragging: -1, demolishArmed: -1, scouting: false, preview: null, chips: [], ritual: null, toast: null,
     cells: { share: cell(0.5), miracle: cell(0), foeMiracle: cell(0) }, titleEmpire: 'egypt', titleDiff: 0, speed: 1, alive: [0, 0], battleSeconds: 0,
     hasIcon: () => false, act: () => undefined, ...over,
   };
@@ -38,8 +38,12 @@ describe('界面树', () => {
     for (const id of ['ledger', 'oracle', 'chain', 'rivals', 'rival-0', 'rival-2', 'card-0', 'card-3', 'btn-redraw', 'btn-sell', 'btn-battle', `scout-${run.target}`]) expect(got).toContain(id);
     const b = run.board.hexes.findIndex((h) => h.card === 'barracks');
     got = ids(buildHud(host(run, 'build', { selectedHex: b })));
-    for (const id of ['hexpanel', 'hex-name', 'btn-upgrade']) expect(got).toContain(id);
+    for (const id of ['hexpanel', 'hex-name', 'btn-upgrade', 'btn-demolish']) expect(got).toContain(id);
     expect(got).not.toContain('btn-rotate');
+    // 王城选得中，但没有拆除
+    expect(ids(buildHud(host(run, 'build', { selectedHex: 0 })))).not.toContain('btn-demolish');
+    // 点过一次「拆除」之后还是那个按钮（换成了确认的样子）
+    expect(ids(buildHud(host(run, 'build', { selectedHex: b, demolishArmed: b })))).toContain('btn-demolish');
     const e = run.board.hexes.findIndex((h, i) => i > 0 && h.unlocked && h.card === null && h.terrain !== 'mountain');
     run.board.hexes[e]!.card = 'pyramid';
     run.board.hexes[e]!.level = 1;
@@ -50,10 +54,11 @@ describe('界面树', () => {
   it('试放的预览、头顶的小牌子（⚡ 几次、能叠上去升级）', () => {
     const run = createRun(3, 'egypt', 0);
     const got = ids(buildHud(host(run, 'build', {
-      preview: { hex: 1, x: 100, y: 100, dPower: 4, dGold: 0, dOracle: 0, dUnits: 4, dActs: 2, upgrade: false, oriented: true, traits: ['sun'] },
-      chips: [{ hex: 2, x: 200, y: 200, acts: 2, changed: true, traits: ['bronze', 'thunder'], stack: false }, { hex: 3, x: 300, y: 200, acts: 0, changed: false, traits: [], stack: true }, { hex: 4, x: 0, y: 0, acts: 0, changed: false, traits: [], stack: false }],
+      preview: { hex: 1, x: 100, y: 100, dPower: 4, dGold: 0, dOracle: 0, dUnits: 4, dActs: 2, upgrade: false, half: false, oriented: true, traits: ['sun'] },
+      chips: [{ hex: 2, x: 200, y: 200, acts: 2, changed: true, traits: ['bronze', 'thunder'], stack: false, half: false, stackHalf: false }, { hex: 3, x: 300, y: 200, acts: 0, changed: false, traits: [], stack: true, half: false, stackHalf: true }, { hex: 4, x: 0, y: 0, acts: 0, changed: false, traits: [], stack: false, half: false, stackHalf: false },
+        { hex: 5, x: 0, y: 0, acts: 0, changed: false, traits: [], stack: false, half: true, stackHalf: false }],
     })));
-    for (const id of ['preview', 'preview-acts', 'acts-2', 'stack-3']) expect(got).toContain(id);
+    for (const id of ['preview', 'preview-acts', 'acts-2', 'stack-3', 'half-5']) expect(got).toContain(id);
     expect(got).not.toContain('acts-3');
     expect(got).not.toContain('acts-4');
   });

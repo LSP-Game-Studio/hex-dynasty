@@ -1,8 +1,8 @@
 // 会玩一整局的机器人。它只走 @hex/kernel 给玩家的那些函数（place / merge / rotate / redraw / expand / beginBattle …），
 // 所以它量出来的就是玩家面对的那套规则。换一个 Policy 就是另一种打法。
 import {
-  ARCS, BALANCED, CARD, HEX_COUNT, TUNE, beginBattle, bestPlacement, bestRot, bestSpot, boardValue, buildable, canMerge, canMove, canPlace, castMiracle, createRun, emptyHexes, endBattle,
-  evalPlayer, evalRival, evaluate, expand, expandCost, merge, move, place, playerTier, redraw, redrawCost, rivalAlive, rivalPower, rivalTier, rotChoices, rotate, runBattle, sell,
+  ARCS, BALANCED, CARD, HEX_COUNT, MAX_LEVEL, MAX_TIER, TUNE, beginBattle, bestPlacement, bestRot, bestSpot, bestSwap, boardValue, buildable, canDemolish, canMerge, canMove, canPlace, castMiracle, createRun, demolish,
+  emptyHexes, endBattle, evalPlayer, evalRival, evaluate, expand, expandCost, merge, move, place, playerTier, redraw, redrawCost, rivalAlive, rivalPower, rivalTier, rotChoices, rotate, runBattle, sell,
   setTarget, takeLoot, tuneRots, upgrade, upgradeCost, validHexes, yearsLeft,
 } from '@hex/kernel';
 import type { Battle, Empire, Run, Weights } from '@hex/kernel';
@@ -23,13 +23,15 @@ export interface Policy {
   /** weakest 挑最弱的；strongest 挑最强的；sure 挑打得过的里头最强的（战力比 1.25 以上），都打不过就挑最弱的 */
   target: 'weakest' | 'strongest' | 'sure';
   miracle: boolean;
+  /** 岛摆满之后，手里放不下的牌要是换掉岛上哪一座能涨分，就拆了换上（到了第三阶的祭坛就是这么被换掉的） */
+  demolish: boolean;
 }
 
-export const GREEDY: Policy = { name: '认真摆', place: 'score', weights: BALANCED, redraw: true, combo: false, target: 'sure', miracle: true };
+export const GREEDY: Policy = { name: '认真摆', place: 'score', weights: BALANCED, redraw: true, combo: false, target: 'sure', miracle: true, demolish: true };
 export const COMBO: Policy = { ...GREEDY, name: '认真摆·会调阵', combo: true };
-export const CASUAL: Policy = { ...GREEDY, name: '随手摆（三格里挑一格）', place: 'casual', redraw: false, target: 'weakest' };
-export const RANDOM: Policy = { ...GREEDY, name: '乱摆', place: 'random', redraw: false, target: 'weakest' };
-export const NOTHING: Policy = { ...GREEDY, name: '什么都不建', place: 'none', redraw: false, target: 'weakest' };
+export const CASUAL: Policy = { ...GREEDY, name: '随手摆（三格里挑一格）', place: 'casual', redraw: false, target: 'weakest', demolish: false };
+export const RANDOM: Policy = { ...GREEDY, name: '乱摆', place: 'random', redraw: false, target: 'weakest', demolish: false };
+export const NOTHING: Policy = { ...GREEDY, name: '什么都不建', place: 'none', redraw: false, target: 'weakest', demolish: false };
 export const ARMY: Policy = { ...GREEDY, name: '只看战力', weights: { power: 1, oracle: 0, gold: 0.01 } };
 export const ORACLE: Policy = { ...GREEDY, name: '神谕优先', weights: { power: 1, oracle: 1.6, gold: 0.03 } };
 export const GOLD: Policy = { ...GREEDY, name: '金币优先', weights: { power: 1, oracle: 0.3, gold: 0.3 } };
@@ -54,6 +56,10 @@ export interface FightLog {
   pulses: number;
   tier: number;
   rivalTier: number;
+  /** 岛摆满了：四段外圈都开了、没有一块空地 */
+  full: boolean;
+  /** 三级的建筑有几座（王城不算） */
+  l3: number;
 }
 export interface RunLog {
   empire: Empire;
@@ -61,7 +67,31 @@ export interface RunLog {
   year: number;
   losses: number;
   fights: FightLog[];
+  /** 这一局一共进账多少金币（开局的 30、每年的收成和战利、折现、卖牌、拆除的返还），结束时手里还剩多少 */
+  earned: number;
+  goldEnd: number;
+  /** 钱花在哪：换牌、花金币升级、扩地各多少金币；换了几次牌、升了几级、拆了几座 */
+  spend: Spend;
 }
+export interface Spend {
+  redraw: number;
+  upgrade: number;
+  expand: number;
+  redraws: number;
+  upgrades: number;
+  demolished: number;
+}
+
+/** 卖牌、拆除这类"换回金币"的进账，记到这一局的总进账里 */
+let refunds = 0;
+let spend: Spend = { redraw: 0, upgrade: 0, expand: 0, redraws: 0, upgrades: 0, demolished: 0 };
+function sellCard(run: Run, i: number): void {
+  const g = run.gold;
+  if (sell(run, i)) refunds += run.gold - g;
+}
+
+/** 换牌值不值：一次换牌的价不超过"花金币升一级（一级升二级）"的这么多倍才换 */
+const REDRAW_WORTH = 1.5;
 
 function lcg(seed: number): () => number {
   let s = seed >>> 0;
@@ -78,11 +108,18 @@ function openArc(run: Run, p: Policy, rnd: () => number): boolean {
     const s = p.place !== 'score' ? rnd() : a.filter((i) => buildable(run.board.hexes[i]!)).length + rnd() * 0.1;
     if (s > bs) { bs = s; best = k; }
   });
-  return best >= 0 && expand(run, best);
+  if (best < 0 || !expand(run, best)) return false;
+  spend.expand += c;
+  return true;
+}
+
+/** 到了最高一阶，神谕就不值钱了 */
+function weightsNow(run: Run, p: Policy): Weights {
+  return playerTier(run) >= MAX_TIER ? { ...p.weights, oracle: 0 } : p.weights;
 }
 
 function placeAll(run: Run, p: Policy, rnd: () => number): void {
-  const w = p.weights;
+  const w = weightsNow(run, p);
   for (let guard = 0; guard < 12 && run.hand.length > 0; guard++) {
     const yl = yearsLeft(run);
     const tier = playerTier(run);
@@ -138,9 +175,28 @@ function mergeBest(run: Run, w: Weights, need: boolean): boolean {
   return bf >= 0 && merge(run, bf, bt);
 }
 
+/** 岛摆满了、手里的牌放不下：把岛上的哪一座拆了换上它涨分最多，就换。换了一座返回 true */
+function swapIn(run: Run, w: Weights): boolean {
+  if (expandCost(run) !== null || emptyHexes(run.board) > 0) return false;
+  const yl = yearsLeft(run), tier = playerTier(run);
+  let bc = -1, bh = -1, br = 0, bg = 0;
+  for (let c = 0; c < run.hand.length; c++) {
+    const type = run.hand[c]!.type;
+    if (run.hand.findIndex((x) => x.type === type) !== c || validHexes(run.board, type).length > 0) continue;
+    const s = bestSwap(run.board, run.empire, tier, type, w, yl);
+    if (s !== null && s.gain > bg && canDemolish(run, s.hex)) { bg = s.gain; bc = c; bh = s.hex; br = s.rot; }
+  }
+  if (bc < 0) return false;
+  const g = run.gold;
+  demolish(run, bh);
+  refunds += run.gold - g;
+  spend.demolished++;
+  return place(run, bc, bh, br);
+}
+
 function buildPhase(run: Run, p: Policy, rnd: () => number): void {
   if (p.place === 'none') return;
-  const w = p.weights;
+  const w = weightsNow(run, p);
   const smart = p.place === 'score';
   const stuck = (): boolean => emptyHexes(run.board) === 0 && run.hand.length > 0 && !run.hand.some((c) => validHexes(run.board, c.type).length > 0);
   for (let guard = 0; guard < 8; guard++) {
@@ -156,19 +212,24 @@ function buildPhase(run: Run, p: Policy, rnd: () => number): void {
   if (emptyHexes(run.board) === 0) openArc(run, p, rnd);
   // 放不下去的牌（没有空地、也没有同名可叠的）卖掉
   const sellDead = (): void => {
-    for (let i = run.hand.length - 1; i >= 0; i--) if (validHexes(run.board, run.hand[i]!.type).length === 0) sell(run, i);
+    if (p.demolish) for (let k = 0; k < 6 && swapIn(run, w); k++) placeAll(run, p, rnd);
+    for (let i = run.hand.length - 1; i >= 0; i--) if (validHexes(run.board, run.hand[i]!.type).length === 0) sellCard(run, i);
   };
   if (expandCost(run) === null || emptyHexes(run.board) > 0) sellDead();
   const reserve = (): number => {
     const ec = expandCost(run);
     return ec !== null && emptyHexes(run.board) <= 2 ? ec : 0;
   };
-  // 手里空了、钱有富余就换牌
+  // 手里空了、钱有富余就换牌：一年之内越换越贵，贵过"三张牌顶得上的升级钱"就不换了；岛上没有一处能再收牌的也不换
   if (p.redraw) {
-    for (let k = 0; k < TUNE.redrawMax; k++) {
+    for (let k = 0; k < 12; k++) {
       const c = redrawCost(run);
-      if (c === null || run.hand.length > 0 || run.gold < c + reserve()) break;
+      if (c === null || run.hand.length > 0 || run.gold < c + reserve() || c > TUNE.levelCost[0] * REDRAW_WORTH) break;
+      const room = emptyHexes(run.board) > 0 || expandCost(run) !== null || run.board.hexes.some((h, i) => i > 0 && h.unlocked && h.card !== null && h.level < MAX_LEVEL);
+      if (!room) break;
       redraw(run);
+      spend.redraw += c;
+      spend.redraws++;
       if (emptyHexes(run.board) < 2) openArc(run, p, rnd);
       placeAll(run, p, rnd);
       sellDead();
@@ -193,6 +254,8 @@ function buildPhase(run: Run, p: Policy, rnd: () => number): void {
     }
     if (!smart && can.length > 0) best = can[Math.floor(rnd() * can.length)]!;
     if (best < 0) break;
+    spend.upgrade += upgradeCost(run, best);
+    spend.upgrades++;
     upgrade(run, best);
   }
   if (p.combo) {
@@ -272,7 +335,9 @@ function loot(run: Run, p: Policy, rnd: () => number): void {
 export function playRun(seed: number, empire: Empire, diff: number, p: Policy, onYear?: (run: Run) => void): RunLog {
   const run = createRun(seed, empire, diff);
   const rnd = lcg(seed ^ 0x5bd1e995);
-  const log: RunLog = { empire, result: 'lost', year: 1, losses: 0, fights: [] };
+  const log: RunLog = { empire, result: 'lost', year: 1, losses: 0, fights: [], earned: run.gold, goldEnd: 0, spend: { redraw: 0, upgrade: 0, expand: 0, redraws: 0, upgrades: 0, demolished: 0 } };
+  refunds = 0;
+  spend = log.spend;
   const phase = (): Run['phase'] => run.phase;
   for (let guard = 0; guard < 40 && phase() === 'build'; guard++) {
     buildPhase(run, p, rnd);
@@ -286,17 +351,26 @@ export function playRun(seed: number, empire: Empire, diff: number, p: Policy, o
     if (b === null) break;
     fight(b, p);
     const built = run.board.hexes.filter((h, i) => i > 0 && h.unlocked && h.card !== null).length;
+    const l3 = run.board.hexes.filter((h, i) => i > 0 && h.unlocked && h.card !== null && h.level >= 3).length;
+    const full = expandCost({ ...run, phase: 'build' }) === null && emptyHexes(run.board) === 0;
     const rep = endBattle(run, b);
+    log.earned += rep.gold;
     const acts = pe.cascade.acts;
     log.fights.push({
       year: phase() === 'won' || phase() === 'lost' ? run.year : run.year - 1, won: rep.won, seconds: rep.seconds, lowShare: rep.lowShare, power: pe.power, rivalPower: rp,
       units: pe.units, rivalUnits: re.units, income: pe.gold, gold: goldBefore, built, lit: acts.filter((a) => a > 0).length, acts: acts.reduce((s, a) => s + a, 0), maxActs: Math.max(...acts),
-      waves: pe.cascade.waves, pulses: pe.cascade.pulses.length, tier, rivalTier: rt,
+      waves: pe.cascade.waves, pulses: pe.cascade.pulses.length, tier, rivalTier: rt, full, l3,
     });
-    if (phase() === 'loot') loot(run, p, rnd);
+    if (phase() === 'loot') {
+      const g = run.gold;
+      loot(run, p, rnd);
+      log.earned += run.gold - g;
+    }
   }
   log.result = phase() === 'won' ? 'won' : 'lost';
   log.year = run.year;
   log.losses = run.losses;
+  log.earned += refunds;
+  log.goldEnd = run.gold;
   return log;
 }

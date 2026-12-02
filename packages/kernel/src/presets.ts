@@ -15,7 +15,7 @@ export interface Preset {
 
 type Put = [hex: number, card: CardType, level?: number, rot?: number];
 function make(puts: Put[], terrain: Partial<Record<number, Terrain>> = {}): Board {
-  const hexes = Array.from({ length: HEX_COUNT }, (_, i) => ({ terrain: terrain[i] ?? ('plains' as Terrain), unlocked: true, card: null as CardType | null, level: 0, rot: 0 }));
+  const hexes = Array.from({ length: HEX_COUNT }, (_, i) => ({ terrain: terrain[i] ?? ('plains' as Terrain), unlocked: true, card: null as CardType | null, level: 0, half: false, rot: 0 }));
   hexes[0]!.card = 'capital';
   hexes[0]!.level = 1;
   for (const [hex, card, level = 1, rot = 0] of puts) {

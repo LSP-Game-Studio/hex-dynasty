@@ -3,7 +3,7 @@
 // 整个 Run 是纯数据（JSON 存得下），所有改动都走这里的函数；同一个种子、同一串操作 → 同一局。
 import { CARD, DIFFICULTY, EMPIRE, EMPIRES, EMPIRE_CARDS, MAX_LEVEL, TUNE } from './content';
 import type { CardType, Empire } from './content';
-import { ARCS, HEX_COUNT, buildable, generateBoard } from './board';
+import { ARCS, HEX_COUNT, buildable, cardsIn, clearHex, generateBoard } from './board';
 import type { Board } from './board';
 import { evaluate, tierOf } from './rules';
 import type { Eval } from './rules';
@@ -133,7 +133,7 @@ export function canPlace(run: Run, handIdx: number, hex: number): boolean {
   if (run.phase !== 'build' || c === undefined || h === undefined || hex === 0 || !h.unlocked) return false;
   return h.card === null ? buildable(h) : h.card === c.type && h.level < MAX_LEVEL;
 }
-/** 把手里的一张牌放到 hex 上（空地 = 新建，朝向 rot；同名建筑 = 叠上去升一级） */
+/** 把手里的一张牌放到 hex 上（空地 = 新建，朝向 rot；同名建筑 = 叠上去：一级升二级，二级先攒半级、再一张升三级） */
 export function place(run: Run, handIdx: number, hex: number, rot = 0): boolean {
   if (!canPlace(run, handIdx, hex)) return false;
   const c = run.hand.splice(handIdx, 1)[0]!;
@@ -164,8 +164,12 @@ export function bestRotFor(run: Run, handIdx: number, hex: number): number {
   return best;
 }
 
+/** 今年第 n 次换牌（n 从 0 数）的价：一年之内越换越贵，过年归零；不限次数，钱够就能换 */
+export function redrawPrice(n: number): number {
+  return Math.round(TUNE.redrawCost * TUNE.redrawGrow ** n);
+}
 export function redrawCost(run: Run): number | null {
-  return run.phase === 'build' && run.redraws < TUNE.redrawMax ? TUNE.redrawCost[run.redraws]! : null;
+  return run.phase === 'build' ? redrawPrice(run.redraws) : null;
 }
 /** 换牌：手里的全扔，抽三张 */
 export function redraw(run: Run): boolean {
@@ -208,8 +212,8 @@ export function move(run: Run, from: number, to: number): boolean {
   const a = run.board.hexes[from]!, b = run.board.hexes[to]!;
   run.gold -= moveCost(run);
   run.moved = true;
-  b.card = a.card; b.level = a.level; b.rot = a.rot;
-  a.card = null; a.level = 0; a.rot = 0;
+  b.card = a.card; b.level = a.level; b.rot = a.rot; b.half = a.half === true;
+  clearHex(a);
   return true;
 }
 /** 两座同名、同级、没满级的建筑能并成一座 */
@@ -218,12 +222,35 @@ export function canMerge(run: Run, from: number, to: number): boolean {
   if (run.phase !== 'build' || a === undefined || b === undefined || from === 0 || to === 0 || from === to) return false;
   return a.unlocked && b.unlocked && a.card !== null && a.card === b.card && a.level === b.level && a.level < MAX_LEVEL;
 }
-/** 把 from 拖到 to 上并成一座高一级的（不花钱，from 那一格空出来） */
+/** 合并时两边攒着的半级用不上了，按卖牌的价折回来 */
+export function mergeRefund(run: Run, from: number, to: number): number {
+  if (!canMerge(run, from, to)) return 0;
+  return ((run.board.hexes[from]!.half === true ? 1 : 0) + (run.board.hexes[to]!.half === true ? 1 : 0)) * TUNE.sellGold;
+}
+/** 把 from 拖到 to 上并成一座高一级的（不花钱，from 那一格空出来；攒着的半级折成金币） */
 export function merge(run: Run, from: number, to: number): boolean {
   if (!canMerge(run, from, to)) return false;
   const a = run.board.hexes[from]!, b = run.board.hexes[to]!;
+  run.gold += mergeRefund(run, from, to);
   b.level++;
-  a.card = null; a.level = 0; a.rot = 0;
+  b.half = false;
+  clearHex(a);
+  return true;
+}
+/** 拆得了吗：自己岛上除了王城的任何一座建筑 */
+export function canDemolish(run: Run, hex: number): boolean {
+  const h = run.board.hexes[hex];
+  return run.phase === 'build' && h !== undefined && hex !== 0 && h.unlocked && h.card !== null;
+}
+/** 拆掉能拿回多少：它是几张牌叠出来的，每张按卖牌的价 */
+export function demolishRefund(run: Run, hex: number): number {
+  return canDemolish(run, hex) ? cardsIn(run.board.hexes[hex]!) * TUNE.demolishGold : 0;
+}
+/** 拆掉一座建筑：那一格空出来，拿回一点金币 */
+export function demolish(run: Run, hex: number): boolean {
+  if (!canDemolish(run, hex)) return false;
+  run.gold += demolishRefund(run, hex);
+  clearHex(run.board.hexes[hex]!);
   return true;
 }
 /** 转一下朝向：rot 不给就转到下一个 */
@@ -244,14 +271,17 @@ export function rotate(run: Run, hex: number, rot?: number): boolean {
 export function upgradeCost(run: Run, hex: number): number {
   const h = run.board.hexes[hex];
   if (h === undefined || hex === 0 || !h.unlocked || h.card === null || h.level >= MAX_LEVEL) return Infinity;
-  return TUNE.levelCost[h.level - 1]!;
+  // 二级升三级顶两张牌；已经攒了半级的只差一张，收一半
+  return Math.round(TUNE.levelCost[h.level - 1]! * (h.half === true ? 0.5 : 1));
 }
 /** 花金币把这座建筑升一级 */
 export function upgrade(run: Run, hex: number): boolean {
   const c = upgradeCost(run, hex);
   if (run.phase !== 'build' || c > run.gold) return false;
   run.gold -= c;
-  run.board.hexes[hex]!.level++;
+  const h = run.board.hexes[hex]!;
+  h.level++;
+  h.half = false;
   return true;
 }
 /** 卖掉手里的一张牌 */

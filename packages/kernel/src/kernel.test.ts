@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ALL_CARDS, CARD, EMPIRES, HEX_COUNT, MAX_ACTS, PRESETS, TUNE, beginBattle, canMerge, canPlace, cloneBoard, createBattle, createMeta, createRng, createRun, endBattle, evalPlayer, evaluate,
-  expand, findWalls, generateBoard, linkTarget, merge, move, parseMeta, place, playerTier, preset, recordRun, redraw, rngInt, rotate, runBattle, runCascade, sell, serializeMeta, stepBattle, takeLoot,
-  tierOf, upgrade,
+  ALL_CARDS, CARD, DIFFICULTY, EMPIRES, HEX_COUNT, MAX_ACTS, PRESETS, TUNE, beginBattle, bestSwap, canDemolish, canMerge, canPlace, cardsIn, cloneBoard, createBattle, createMeta, createRng, createRun, demolish, demolishRefund,
+  endBattle, evalPlayer, evaluate, expand, findWalls, generateBoard, growRival, linkTarget, merge, mergeRefund, move, parseMeta, place, playerTier, preset, recordRun, redraw, redrawCost, redrawPrice, rngInt, rotate, runBattle,
+  runCascade, sell, serializeMeta, stepBattle, takeLoot, tierOf, upgrade, upgradeCost, validHexes,
 } from './index';
 import type { Board, CardType, Squad } from './index';
 
 function blank(): Board {
-  const hexes = Array.from({ length: HEX_COUNT }, () => ({ terrain: 'plains' as const, unlocked: true, card: null as CardType | null, level: 0, rot: 0 }));
+  const hexes = Array.from({ length: HEX_COUNT }, () => ({ terrain: 'plains' as const, unlocked: true, card: null as CardType | null, level: 0, half: false, rot: 0 }));
   hexes[0]!.card = 'capital';
   hexes[0]!.level = 1;
   return { hexes };
@@ -252,10 +252,19 @@ describe('一局的规则', () => {
     expect(rotate(run, a)).toBe(true);
     expect(run.board.hexes[a]!.rot).toBe(5);
     expect(rotate(run, b)).toBe(false);
-    // 同名牌叠上去升一级；满级了叠不上去
+    // 同名牌叠在二级上：先攒半级（等级不变、战力不变），再来一张才到三级——三级不管怎么来都是四张牌
+    const before = evalPlayer(run).power;
+    expect(place(run, 0, b)).toBe(true);
+    expect(run.board.hexes[b]!.level).toBe(2);
+    expect(run.board.hexes[b]!.half).toBe(true);
+    expect(evalPlayer(run).power).toBe(before);
+    expect(cardsIn(run.board.hexes[b]!)).toBe(3);
+    run.hand = [{ type: 'farm', loot: false }, { type: 'farm', loot: false }];
     expect(place(run, 0, b)).toBe(true);
     expect(run.board.hexes[b]!.level).toBe(3);
-    run.hand = [{ type: 'farm', loot: false }];
+    expect(run.board.hexes[b]!.half).toBe(false);
+    expect(cardsIn(run.board.hexes[b]!)).toBe(4);
+    // 满级了叠不上去
     expect(canPlace(run, 0, b)).toBe(false);
     expect(canPlace(run, 0, 0)).toBe(false);
     // 移位：头一次免费，第二次收钱
@@ -269,12 +278,101 @@ describe('一局的规则', () => {
     expect(run.gold).toBe(g0 - TUNE.moveCost - TUNE.levelCost[0]!);
     expect(expand(run, 0)).toBe(true);
     expect(run.board.hexes.filter((h) => h.unlocked).length).toBe(10);
+    // 换牌不限次数，一年之内越换越贵（每次乘 redrawGrow），钱不够就换不了
+    const g1 = run.gold;
+    expect(redrawCost(run)).toBe(TUNE.redrawCost);
     expect(redraw(run)).toBe(true);
     expect(run.hand.length).toBe(TUNE.drawPerYear);
+    expect(redrawCost(run)).toBe(TUNE.redrawCost * TUNE.redrawGrow);
     expect(redraw(run)).toBe(true);
+    expect(redraw(run)).toBe(true);
+    expect(run.gold).toBe(g1 - redrawPrice(0) - redrawPrice(1) - redrawPrice(2));
+    expect([0, 1, 2, 3].map(redrawPrice)).toEqual([15, 45, 135, 405]);
+    run.gold = redrawPrice(3) - 1;
     expect(redraw(run)).toBe(false);
     expect(sell(run, 0)).toBe(true);
     expect(run.hand.length).toBe(TUNE.drawPerYear - 1);
+  });
+  it('拆除：除了王城都能拆，那一格空出来、能再放牌；每张叠进去的牌退一份钱', () => {
+    const run = createRun(5, 'egypt');
+    const empty = (): number => run.board.hexes.findIndex((h, i) => i > 0 && h.unlocked && h.card === null && h.terrain !== 'mountain');
+    run.hand = [{ type: 'altar', loot: false }, { type: 'altar', loot: false }, { type: 'altar', loot: false }, { type: 'barracks', loot: false }];
+    const a = empty();
+    for (let k = 0; k < 3; k++) expect(place(run, 0, a)).toBe(true);
+    // 三张祭坛：二级 + 半级
+    expect([run.board.hexes[a]!.level, run.board.hexes[a]!.half]).toEqual([2, true]);
+    const oracle = evalPlayer(run).oracle;
+    expect(oracle).toBeGreaterThan(TUNE.capitalOracle);
+    // 王城拆不了；没建筑的格子、没开的格子也拆不了
+    expect(canDemolish(run, 0)).toBe(false);
+    expect(demolish(run, 0)).toBe(false);
+    expect(canDemolish(run, empty())).toBe(false);
+    expect(canDemolish(run, run.board.hexes.findIndex((h) => !h.unlocked))).toBe(false);
+    const g0 = run.gold;
+    expect(demolishRefund(run, a)).toBe(3 * TUNE.demolishGold);
+    expect(demolish(run, a)).toBe(true);
+    expect(run.gold).toBe(g0 + 3 * TUNE.demolishGold);
+    expect(run.board.hexes[a]).toMatchObject({ card: null, level: 0, half: false, rot: 0, unlocked: true });
+    expect(evalPlayer(run).oracle).toBe(TUNE.capitalOracle);
+    // 空出来的格子能放别的牌
+    expect(canPlace(run, 0, a)).toBe(true);
+    expect(place(run, 0, a)).toBe(true);
+    expect(run.board.hexes[a]!.card).toBe('barracks');
+    // 一级退 1 张、二级 2 张、三级 4 张的钱
+    for (const [level, cards] of [[1, 1], [2, 2], [3, 4]] as const) {
+      run.board.hexes[a]!.level = level;
+      expect(demolishRefund(run, a)).toBe(cards * TUNE.demolishGold);
+    }
+    // 不在建造阶段拆不了
+    run.phase = 'loot';
+    expect(demolish(run, a)).toBe(false);
+  });
+  it('半级：花金币从二级升三级收半价；合并时攒着的半级折成金币；移位带着走', () => {
+    const run = createRun(6, 'qin');
+    run.gold = 1000;
+    const free = run.board.hexes.map((h, i) => (i > 0 && h.unlocked && h.card === null && h.terrain !== 'mountain' ? i : -1)).filter((i) => i >= 0);
+    const [a, b, c] = free as [number, number, number];
+    for (const i of [a, b]) Object.assign(run.board.hexes[i]!, { card: 'tower', level: 2, half: true });
+    expect(upgradeCost(run, a)).toBe(Math.round(TUNE.levelCost[1]! / 2));
+    run.board.hexes[a]!.half = false;
+    expect(upgradeCost(run, a)).toBe(TUNE.levelCost[1]);
+    run.board.hexes[a]!.half = true;
+    // 移位：半级跟着走，原地清干净
+    expect(move(run, a, c)).toBe(true);
+    expect(run.board.hexes[c]).toMatchObject({ card: 'tower', level: 2, half: true });
+    expect(run.board.hexes[a]).toMatchObject({ card: null, level: 0, half: false });
+    // 两座二级（各攒着半级）并成三级：两份半级各折一张牌的钱
+    const g0 = run.gold;
+    expect(mergeRefund(run, c, b)).toBe(2 * TUNE.sellGold);
+    expect(merge(run, c, b)).toBe(true);
+    expect(run.board.hexes[b]).toMatchObject({ card: 'tower', level: 3, half: false });
+    expect(run.gold).toBe(g0 + 2 * TUNE.sellGold);
+    // 花金币升级：半级清掉
+    Object.assign(run.board.hexes[a]!, { card: 'farm', level: 2, half: true });
+    const g1 = run.gold;
+    expect(upgrade(run, a)).toBe(true);
+    expect(run.board.hexes[a]).toMatchObject({ level: 3, half: false });
+    expect(run.gold).toBe(g1 - Math.round(TUNE.levelCost[1]! / 2));
+  });
+  it('对手也照四张牌一座三级的规矩长；岛满了会拆一座换上更好的', () => {
+    const r = createRng(21);
+    const rv = { empire: 'greece' as const, board: generateBoard(r), oracle: 0, walls: 4, bank: 0 };
+    growRival(rv, { ...DIFFICULTY[1]!, skill: 1 }, 60, r, 6);
+    // 长了 60 张牌：四段外圈都开了；每座建筑的牌数 = 一级 1、二级 2（+ 半级 1）、三级 4
+    expect(rv.board.hexes.every((h) => h.unlocked)).toBe(true);
+    for (const h of rv.board.hexes) expect(h.half === true && h.level !== 2).toBe(false);
+    // 摆满的岛上换一张更好的牌进来：分数只涨不跌
+    const full = blank();
+    for (let i = 1; i < HEX_COUNT; i++) put(full, i, 'altar', 3);
+    expect(validHexes(full, 'barracks').length).toBe(0);
+    const before = evaluate(full, 'qin', 3).power;
+    const s = bestSwap(full, 'qin', 3, 'barracks', { power: 1, oracle: 0, gold: 0 }, 5);
+    expect(s).not.toBe(null);
+    expect(s!.gain).toBeGreaterThan(0);
+    expect(evaluate(full, 'qin', 3).power).toBe(before);
+    // 满岛都是三级兵营的时候，一张一级祭坛换不进去
+    for (let i = 1; i < HEX_COUNT; i++) put(full, i, 'barracks', 3);
+    expect(bestSwap(full, 'qin', 3, 'altar', { power: 1, oracle: 0, gold: 0 }, 5)).toBe(null);
   });
   it('神谕攒够了飞升；打一年：对手也长、发牌、赢了有战利品（头一张是败者的专属牌）', () => {
     expect([tierOf(0), tierOf(TUNE.tierAt[0]), tierOf(TUNE.tierAt[1])]).toEqual([1, 2, 3]);
@@ -312,6 +410,14 @@ describe('一局的规则', () => {
     expect(back.run).toEqual(m.run);
     expect(parseMeta('{"v":1,"unlocked":2,"best":{"forge":1,"swarm":-1,"tech":-1,"gold":-1},"runs":3,"wins":1,"run":null}')).toBe(null);
     expect(parseMeta('not json')).toBe(null);
+    // 加"半级"之前存下的局：读回来当作没攒
+    const old = createMeta();
+    old.run = createRun(8, 'aztec');
+    const text = serializeMeta(old).replace(/"half":(true|false),/g, '');
+    expect(text).not.toContain('"half"');
+    const got = parseMeta(text)!;
+    expect(got.run).not.toBe(null);
+    for (const b of [got.run!.board, ...got.run!.rivals.map((x) => x.board)]) for (const h of b.hexes) expect(h.half).toBe(false);
     const won = createRun(3, 'aztec');
     won.phase = 'won';
     expect(recordRun(m, won)).toBe(true);

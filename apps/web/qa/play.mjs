@@ -1,7 +1,8 @@
 // 整套流程的自检：起 Vite、无头 Chrome 打开游戏，照着真人的操作走（鼠标点界面上的按钮和岛上的格子、按住拖、键盘按快捷键）：
 //   A 标题：换帝国、看帮助、开始
 //   B 建造：指着空地看预览（⚡ 连锁 +N、头顶的小牌子）→ 放牌 → 有朝向的牌先转再放、放下再转 → 扩地
-//           → 两座同名同级的拖到一起合并 → 拖到空地移位 → 同名牌叠上去（头顶冒 ⬆）→ 花钱升级 → 卖牌、换牌 → 换对手、侦察
+//           → 两座同名同级的拖到一起合并 → 拖到空地移位 → 同名牌叠上去（头顶冒 ⬆；二级上先攒半级 ★★◐，再一张才到三级）→ 花钱升级
+//           → 拆除（点两次才真拆、Esc 取消、王城拆不了、拆完那一格能再放牌、头顶的 ⚡ 当场跟着变）→ 换牌（越换越贵）、卖牌 → 换对手、侦察
 //   C 开战：战前连锁演一两秒 → 战场；点战场放神迹、倍速；输一场（掉一颗心、对手不长）；赢一场（拆一道墙、战利品三选一）
 //   D 存档：建造阶段刷新页面，接着上一局；旧版本的存档不认
 //   E 四个帝国的神迹各放一次
@@ -139,9 +140,23 @@ try {
   q.check('手里一张箭楼：岛上的箭楼头顶冒"⬆ 升级"', s.chips.some((c) => c.hex === e2 && c.stack) && (await probe(`stack-${e2}`)) !== null);
   await q.hoverHex(e2, 300);
   await shot('07-stack-hint');
+  s = await st();
+  q.check('叠在二级上的预览：说的是"攒半级"', s.preview !== null && s.preview.half === true && s.preview.upgrade === true);
   await q.clickHex(e2, 400);
   s = await st();
-  q.check('叠上去：升到三级，牌用掉了', s.run.hexes[e2].level === 3 && s.run.hand.length === 0);
+  q.check('叠上去：还是二级，攒了半级，牌用掉了，头顶多一块 ★★◐', s.run.hexes[e2].level === 2 && s.run.hexes[e2].half === true && s.run.hand.length === 0 && s.chips.some((c) => c.hex === e2 && c.half) && (await probe(`half-${e2}`)) !== null);
+  q.check('攒了半级的二级：花金币升三级只收一半', s.run.hexes[e2].upgradeCost === 65 && s.run.hexes[barracks].upgradeCost === 60, `${s.run.hexes[e2].upgradeCost}`);
+  await q.page.mouse.move(40, 600);
+  await q.clickHex(e2, 300);
+  await q.page.mouse.move(40, 600);
+  await sleep(200);
+  await shot('07b-half-level');
+  await q.key('Escape', 150);
+  await q.cheat('hand', ['tower']);
+  await sleep(250);
+  await q.clickHex(e2, 400);
+  s = await st();
+  q.check('再叠一张：升到三级（一共四张牌），半级清了', s.run.hexes[e2].level === 3 && s.run.hexes[e2].half === false && s.run.hand.length === 0 && s.run.hexes[e2].refund === 20, `${s.run.hexes[e2].refund}`);
   // 花钱升级
   await q.clickHex(barracks, 300);
   const g1 = (await st()).run.gold;
@@ -149,11 +164,88 @@ try {
   s = await st();
   q.check('选中校场按 U：升到二级，花了金币', s.run.hexes[barracks].level === 2 && s.run.gold < g1);
   await q.key('Escape', 150);
+  // 拆除：放一座祭坛 → 选中 → 点「拆除」只是问一句 → Esc 取消 → 再点两次才真拆
+  await q.cheat('hand', ['altar']);
+  await sleep(200);
+  s = await st();
+  const lot = empties(s)[0];
+  await q.clickHex(lot, 300);
+  await q.page.mouse.move(40, 600);
+  s = await st();
+  const oracleWith = s.ev.oracle;
+  q.check('放了一座祭坛：神谕年产涨了', s.run.hexes[lot].card === 'altar' && oracleWith > 3 && s.run.hexes[lot].refund === 5);
+  await q.clickHex(lot, 300);
+  await q.page.mouse.move(40, 600);
+  q.check('选中祭坛：面板上有「拆除」', (await st()).selectedHex === lot && (await probe('btn-demolish')) !== null);
+  const g3 = (await st()).run.gold;
+  await q.click('btn-demolish', 300);
+  s = await st();
+  q.check('点一次「拆除」：只是问一句，祭坛还在、钱没动', s.demolishArmed === lot && s.run.hexes[lot].card === 'altar' && s.run.gold === g3);
+  await shot('07c-demolish-confirm');
+  await q.key('Escape', 250);
+  s = await st();
+  q.check('Esc：不拆了，祭坛还选着', s.demolishArmed === -1 && s.selectedHex === lot && s.run.hexes[lot].card === 'altar');
+  await q.click('btn-demolish', 250);
+  await q.clickHex(barracks, 300);
+  s = await st();
+  q.check('问了一句之后去点别的建筑：也算取消', s.demolishArmed === -1 && s.selectedHex === barracks && s.run.hexes[lot].card === 'altar');
+  await q.clickHex(lot, 300);
+  await q.page.mouse.move(40, 600);
+  await q.click('btn-demolish', 250);
+  await q.click('btn-demolish', 400);
+  s = await st();
+  q.check('再点一次「确定拆」：祭坛没了，那一格空着，退了 5 金币，神谕年产跟着掉', s.run.hexes[lot].card === null && s.run.hexes[lot].level === 0 && s.run.hexes[lot].unlocked && s.run.gold === g3 + 5 && s.ev.oracle < oracleWith && s.selectedHex === -1 && s.demolishArmed === -1, `${g3} → ${s.run.gold}`);
+  await shot('07d-demolished');
+  await q.cheat('hand', ['barracks']);
+  await sleep(200);
+  await q.clickHex(lot, 300);
+  await q.page.mouse.move(40, 600);
+  s = await st();
+  q.check('空出来的那一格能再放牌', s.run.hexes[lot].card === 'barracks' && s.run.hand.length === 0);
+  // 键盘：选中之后按 Delete 两次
+  await q.clickHex(lot, 300);
+  await q.page.mouse.move(40, 600);
+  await q.key('Delete', 250);
+  s = await st();
+  q.check('选中之后按 Delete：先问一句', s.demolishArmed === lot && s.run.hexes[lot].card === 'barracks');
+  await q.key('Delete', 400);
+  s = await st();
+  q.check('再按一次 Delete：拆了', s.run.hexes[lot].card === null && s.demolishArmed === -1);
+  // 拆掉农庄：校场头顶的 ⚡ 当场没了；放回去又有了
+  const farmAt = near[0];
+  q.check('拆之前：校场开战前被点亮一次，头顶有 ⚡ 的牌子', s.ev.acts[barracks] === 1 && (await probe(`acts-${barracks}`)) !== null);
+  await q.clickHex(farmAt, 300);
+  await q.page.mouse.move(40, 600);
+  await q.click('btn-demolish', 250);
+  await q.click('btn-demolish', 400);
+  s = await st();
+  q.check('拆了农庄：连锁当场断了，校场头顶的 ⚡ 没了', s.run.hexes[farmAt].card === null && s.ev.acts.every((a) => a === 0) && !s.chips.some((c) => c.acts > 0) && (await probe(`acts-${barracks}`)) === null);
+  await q.cheat('hand', ['farm']);
+  await sleep(200);
+  await q.clickHex(farmAt, 300);
+  await q.page.mouse.move(40, 600);
+  s = await st();
+  q.check('农庄放回去：连锁又接上了', s.run.hexes[farmAt].card === 'farm' && s.ev.acts[barracks] === 1);
+  // 王城拆不了
+  await q.clickHex(0, 300);
+  await q.page.mouse.move(40, 600);
+  s = await st();
+  q.check('选中王城：面板上没有「拆除」，按 Delete 也没用', s.selectedHex === 0 && (await probe('btn-demolish')) === null);
+  await q.key('Delete', 250);
+  await q.key('Delete', 250);
+  s = await st();
+  q.check('王城还在', s.run.hexes[0].card === 'capital' && s.demolishArmed === -1);
+  await q.key('Escape', 150);
   q.check('圣山上放不了牌', await q.page.evaluate(() => { const g = window.__game; const s = g.state(); const m = s.run.hexes.findIndex((h, i) => i > 0 && h.unlocked && !h.buildable); return m < 0 || !g.canPlace(0, m); }));
   // 换牌、卖牌
+  const g4 = (await st()).run.gold;
+  q.check('换牌头一次 15 金币', (await st()).run.redrawCost === 15);
   await q.click('btn-redraw', 300);
   s = await st();
-  q.check('换牌：抽了三张，花了金币', s.run.hand.length === 3 && s.run.redraws === 1);
+  q.check('换牌：抽了三张，花了 15 金币，下一次涨到 45', s.run.hand.length === 3 && s.run.redraws === 1 && s.run.gold === g4 - 15 && s.run.redrawCost === 45);
+  await q.key('KeyX', 300);
+  s = await st();
+  q.check('再换一次（按 X）：又是三张，花了 45，下一次 135——不限次数，越换越贵', s.run.hand.length === 3 && s.run.redraws === 2 && s.run.gold === g4 - 60 && s.run.redrawCost === 135);
   const g2 = s.run.gold;
   await q.click('btn-sell', 300);
   s = await st();

@@ -1,8 +1,8 @@
 // 给一座岛打分、替一座岛挑下一步。对手的城就是用它长出来的；模拟里的机器人也用它（换一组权重就是另一种打法）。
 // 分数 = 战力 + 神谕年产 × 还剩几年 × 权重 + 金币年产 × 还剩几年 × 权重。
-import { CARD, EMPIRE_CARDS, MAX_LEVEL, TUNE, UNIVERSAL } from './content';
+import { CARD, EMPIRE_CARDS, MAX_LEVEL, MAX_TIER, TUNE, UNIVERSAL } from './content';
 import type { CardType, DifficultyDef, Empire } from './content';
-import { ARCS, HEX_COUNT, buildable } from './board';
+import { ARCS, HEX_COUNT, buildable, clearHex } from './board';
 import type { Board } from './board';
 import { linkChoices } from './cascade';
 import { evaluate, tierOf } from './rules';
@@ -46,13 +46,20 @@ export function rotChoices(board: Board, hex: number): number[] {
   return [0];
 }
 
-/** 直接把牌放下去（不经过 run：对手的城、试放用）。返回怎么还原 */
+/**
+ * 直接把牌放下去（不经过 run：对手的城、试放用）。返回怎么还原。
+ * 空地 = 新建一级；叠在一级上 = 二级；叠在二级上先攒半级，再来一张才到三级（所以三级不管怎么来都是四张牌）。
+ */
 export function applyPlace(board: Board, type: CardType, hex: number, rot = 0): () => void {
   const h = board.hexes[hex]!;
-  const oc = h.card, ol = h.level, or = h.rot;
-  if (h.card === null) { h.card = type; h.level = 1; h.rot = rot; } else h.level++;
-  return () => { h.card = oc; h.level = ol; h.rot = or; };
+  const oc = h.card, ol = h.level, or = h.rot, oh = h.half === true;
+  if (h.card === null) { h.card = type; h.level = 1; h.half = false; h.rot = rot; }
+  else if (h.level >= 2 && !oh) h.half = true;
+  else { h.level++; h.half = false; }
+  return () => { h.card = oc; h.level = ol; h.rot = or; h.half = oh; };
 }
+/** 估分时半级算多少：攒着的半级现在不起作用，按"升到三级涨的那一截"的这么多算 */
+export const HALF_CREDIT = 0.45;
 
 export interface Placement {
   hex: number;
@@ -62,7 +69,17 @@ export interface Placement {
 /** 把 type 放到 hex 上，各个朝向里最好的那个 */
 export function bestRot(board: Board, owner: Empire, tier: number, type: CardType, hex: number, w: Weights, yearsLeft: number): Placement {
   const h = board.hexes[hex]!;
+  const was = h.level;
   const undo = applyPlace(board, type, hex, 0);
+  if (was > 0 && h.level === was) {
+    // 只攒了半级：眼下不涨战力，按升到三级涨的那一截打个折算
+    const base = boardValue(evaluate(board, owner, tier), w, yearsLeft);
+    h.level++;
+    const up = boardValue(evaluate(board, owner, tier), w, yearsLeft);
+    h.level--;
+    undo();
+    return { hex, rot: h.rot, value: base + HALF_CREDIT * (up - base) };
+  }
   let best: Placement = { hex, rot: h.rot, value: -Infinity };
   const rots = h.level === 1 ? rotChoices(board, hex) : [h.rot];
   for (const r of rots) {
@@ -78,6 +95,26 @@ export function bestPlacement(board: Board, owner: Empire, tier: number, type: C
   for (const i of validHexes(board, type)) {
     const p = bestRot(board, owner, tier, type, i, w, yearsLeft);
     if (best === null || p.value > best.value) best = p;
+  }
+  return best;
+}
+
+export interface Swap extends Placement {
+  /** 换了之后分数涨多少 */
+  gain: number;
+}
+/** 岛满了、这张牌放不下：把哪一座（王城除外）拆了换上它，分数涨得最多。没有能涨分的换法就返回 null */
+export function bestSwap(board: Board, owner: Empire, tier: number, type: CardType, w: Weights, yearsLeft: number): Swap | null {
+  const base = boardValue(evaluate(board, owner, tier), w, yearsLeft);
+  let best: Swap | null = null;
+  for (let i = 1; i < HEX_COUNT; i++) {
+    const h = board.hexes[i]!;
+    if (!h.unlocked || h.card === null || h.card === type) continue;
+    const keep = { ...h };
+    clearHex(h);
+    const p = bestRot(board, owner, tier, type, i, w, yearsLeft);
+    Object.assign(h, keep);
+    if (p.value - base > (best === null ? 0.5 : best.gain)) best = { ...p, gain: p.value - base };
   }
   return best;
 }
@@ -138,7 +175,7 @@ export function rivalTier(rv: Rival): number {
 }
 const RIVAL_W: Weights = { power: 1, oracle: 0.25, gold: 0 };
 
-/** 对手长一年：拿牌、摆牌（认真的概率 = skill）、收神谕；没地方了就自己开一段外圈 */
+/** 对手长一年：拿牌、摆牌（认真的概率 = skill）、收神谕；没地方了就自己开一段外圈；岛摆满了，认真的那部分牌会拆一座换上去 */
 export function growRival(rv: Rival, diff: DifficultyDef, cards: number, r: Rng, yearsLeft: number): void {
   rv.bank += cards;
   while (rv.bank >= 1) {
@@ -150,10 +187,19 @@ export function growRival(rv: Rival, diff: DifficultyDef, cards: number, r: Rng,
       if (arc !== undefined) for (const i of arc) rv.board.hexes[i]!.unlocked = true;
     }
     const valid = validHexes(rv.board, type);
-    if (valid.length === 0) continue;
     const tier = rivalTier(rv);
+    // 到了最高一阶，神谕对它也不值钱了
+    const w = tier >= MAX_TIER ? { ...RIVAL_W, oracle: 0 } : RIVAL_W;
+    if (valid.length === 0) {
+      // 岛满了、这张牌放不下：和玩家一样可以拆一座换上它（认真的概率 = skill）
+      if (rngNext(r) < diff.skill) {
+        const s = bestSwap(rv.board, rv.empire, tier, type, w, yearsLeft);
+        if (s !== null) { clearHex(rv.board.hexes[s.hex]!); applyPlace(rv.board, type, s.hex, s.rot); }
+      }
+      continue;
+    }
     if (rngNext(r) < diff.skill) {
-      const p = bestPlacement(rv.board, rv.empire, tier, type, RIVAL_W, yearsLeft)!;
+      const p = bestPlacement(rv.board, rv.empire, tier, type, w, yearsLeft)!;
       applyPlace(rv.board, type, p.hex, p.rot);
     } else {
       const hex = valid[rngInt(r, valid.length)]!;
@@ -163,6 +209,6 @@ export function growRival(rv: Rival, diff: DifficultyDef, cards: number, r: Rng,
     }
   }
   // 认真的对手每年把有朝向的建筑重新对一遍
-  if (rngNext(r) < diff.skill) tuneRots(rv.board, rv.empire, rivalTier(rv), RIVAL_W, yearsLeft);
+  if (rngNext(r) < diff.skill) tuneRots(rv.board, rv.empire, rivalTier(rv), rivalTier(rv) >= MAX_TIER ? { ...RIVAL_W, oracle: 0 } : RIVAL_W, yearsLeft);
   rv.oracle += evaluate(rv.board, rv.empire, 1).oracle * diff.oracle;
 }

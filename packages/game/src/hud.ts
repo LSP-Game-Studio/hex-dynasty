@@ -232,7 +232,7 @@ function rivalPanel(h: HudHost, run: Run, ev: Eval): UiNode {
           tag(odds[0], odds[1], 11.5),
         ]),
         row({ layout: { justify: 'between' } }, [T(`${num(re?.units ?? 0)} 人 · 战力 ${num(p)}`, 12.5, C.inkSoft, 400, { wrap: false, id: `rival-power-${i}` }), T(TIER_NAME[rivalTier(rv) - 1]!, 12.5, rivalTier(rv) >= 2 ? C.brass : C.inkSoft, 400, { wrap: false })]),
-        ...(on ? [row({ layout: { justify: 'between', align: 'center' } }, [T(`打赢可缴获一张${EMPIRE[rv.empire].short}的专属牌`, 12, C.brass, 400, { wrap: false }), button(`scout-${i}`, h.scouting ? '回自己的岛' : '侦察', () => h.act('scout'), { h: 26, size: 12 })])] : []),
+        ...(on ? [row({ layout: { justify: 'between', align: 'center' } }, [T(h.scouting ? '打赢缴获它的专属牌' : `打赢可缴获一张${EMPIRE[rv.empire].short}的专属牌`, 12, C.brass, 400, { wrap: false }), button(`scout-${i}`, h.scouting ? '回自己的岛' : '侦察', () => h.act('scout'), { h: 26, size: 12 })])] : []),
       ],
     );
   });

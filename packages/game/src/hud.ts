@@ -148,7 +148,7 @@ function title(h: HudHost): UiNode[] {
       row({ layout: { gap: 14, justify: 'center' } }, docs),
       gap(2),
       row({ layout: { gap: 8, align: 'center', justify: 'center' } }, [T('难度', 14, C.inkSoft), ...tiers]),
-      T(`三个对手的城各有 ${TUNE.walls} 道墙，一年打一仗。十二场全胜就统一；输三场就亡国。赢下当前最高的一档，解锁下一档。`, 13.5, C.inkSoft),
+      box({ key: 'title-rules', layout: { padding: [7, 16] }, look: { fill: [0.07, 0.06, 0.04, 0.82], radius: 9 } }, [T(`三个对手的城各有 ${TUNE.walls} 道墙，一年打一仗。十二场全胜就统一；输三场就亡国。赢下当前最高的一档，解锁下一档。`, 13.5, C.ink)]),
       gap(2),
       row({ layout: { gap: 12, justify: 'center' } }, [
         ...(m.run !== null ? [button('btn-continue', `继续上一局`, () => h.act('continue'), { kind: 'good', w: 200, h: 54, sub: `${DOCTRINE[m.run.doctrine].short} · 第 ${m.run.year} 年 · ${m.run.wins} 胜` })] : []),

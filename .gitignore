@@ -9,6 +9,9 @@ dist/
 tools/shot/out/
 apps/web/qa/out/
 
+# Firebase 的本地缓存
+.firebase/
+
 # IDE
 .idea/
 .vs/

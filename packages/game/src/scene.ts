@@ -96,6 +96,7 @@ export class World {
   view: View = 'build';
   private rival = 1;
   private readonly goal = { target: [0, 0, 0.3] as Vec3, pitch: 0.94, yaw: 0, distance: 26 };
+  private battleDistance = 32;
   private aspectFit = 1;
   private acc = 0;
   private battleTick = -1;
@@ -347,6 +348,11 @@ export class World {
 
   // ───────────────────────── 机位和拾取 ─────────────────────────
 
+  /** 开战前按两边的人数定机位远近：人少就凑近看（头几年一边十来个兵），人多再拉远 */
+  setBattleSize(units: number): void {
+    this.battleDistance = 22 + 10 * Math.min(1, Math.max(0, (units - 30) / 170));
+  }
+
   setView(view: View, rival: number, snap = false): void {
     this.view = view;
     this.rival = rival;
@@ -372,7 +378,7 @@ export class World {
       g.pitch = (34 * Math.PI) / 180;
       // 横过来看：屏幕右边 = 进攻方向；再往己方这头偏一点，对手的城落在右上角的远处
       g.yaw = -a - 0.1;
-      g.distance = 32;
+      g.distance = this.battleDistance;
       this.shadowBox(cx, cz, 19);
     }
     // 给前往战场的箭头指个方向（建造时看得见）

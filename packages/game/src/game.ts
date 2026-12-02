@@ -392,6 +392,7 @@ export class Game implements HudHost {
     this.world.clearBattle();
     this.world.setCursor(-1, -1, [1, 1, 1]);
     this.world.setLinks([]);
+    this.world.setBattleSize(b.units.length);
     this.world.setView('battle', run.target);
     this.sound.cue('horn');
     this.sound.ambience(1);

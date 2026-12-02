@@ -11,6 +11,8 @@
 
 首个可玩版本（M1）。规则、调出来的数和验收表在 [docs/设计.md](docs/设计.md)。**还没有任何人上手玩过。**
 
+在线试玩：<https://hex-dynasty.web.app>（需要支持 WebGPU 的桌面浏览器）
+
 ## 运行
 
 需要 Node 22+、pnpm 10，以及支持 WebGPU 的浏览器（桌面版 Chrome / Edge 113 以上）。

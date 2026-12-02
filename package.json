@@ -13,7 +13,10 @@
     "test": "vitest run",
     "check": "pnpm typecheck && pnpm test",
     "sim": "tsx tools/sim/src/cli.ts",
-    "qa": "node apps/web/qa/play.mjs"
+    "qa": "node apps/web/qa/play.mjs",
+    "qa:samples": "node apps/web/qa/samples.mjs",
+    "assets:audio": "node tools/assets/make-audio.mjs",
+    "assets:images": "node tools/assets/make-images.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

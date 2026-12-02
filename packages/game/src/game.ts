@@ -8,7 +8,7 @@ import type { Vec3 } from '@dream/format';
 import { cell, createCanvasMeasure, createUi } from '@dream/ui';
 import type { Rgba, SpriteInfo, Ui, UiProbe } from '@dream/ui';
 import {
-  BATTLE_DT, DISTRICT, ERA, NEIGHBORS, RIVAL, TERRAIN, TIERS, TUNE, beginBattle, createRng, growRival, bestStrikeSpot, buildable, buyBribe, buyMercs, canPlace, createMeta, createRun, endBattle, evalPlayer,
+  BATTLE_DT, DISTRICT, ERA, NEIGHBORS, RIVAL, TERRAIN, TIERS, TRIPLES, TUNE, beginBattle, createRng, growRival, bestStrikeSpot, buildable, buyBribe, buyMercs, canPlace, createMeta, createRun, endBattle, evalPlayer,
   evalRival, expand, expandCost, hpShare, modernize, move, parseMeta, place, previewPlace, recordRun, redraw, redrawCost, sell, serializeMeta, setTarget, stepBattle, strike, takeLoot,
   triangleName, upgrade,
 } from '@hex/kernel';
@@ -60,6 +60,8 @@ export interface GameApi {
   hexScreen(i: number): { x: number; y: number };
   /** 战场上一点在屏幕上的位置 */
   fieldScreen(fx: number, fz: number): { x: number; y: number };
+  /** 岛上所有两两相邻的三格（都城不算） */
+  triples(): readonly (readonly number[])[];
   /** 手里第 card 张牌能不能放到 hex */
   canPlace(card: number, hex: number): boolean;
   /** 画面的读数：最近 120 帧的帧时间、绘制次数、实例数 */
@@ -523,6 +525,7 @@ export class Game implements HudHost {
         this.selectedHex = -1;
         this.scouting = false;
         this.world.setView('build', this.run.target);
+        this.world.prewarm(this.run.doctrine, this.run.rivals.map((x) => x.doctrine));
         this.sound.cue('horn');
         this.refresh(false);
         this.say(name === 'continue' ? `接着第 ${this.run.year} 年` : '选一张牌，点一块空地放下。指着格子看放下去会怎样。', C.brass, 4.5);
@@ -841,6 +844,7 @@ export class Game implements HudHost {
         this.r.camera.update(this.cssW / Math.max(1, this.cssH));
         return this.world.fieldScreen(fx, fz, this.cssW, this.cssH);
       },
+      triples: () => TRIPLES,
       canPlace: (card, hex) => this.run !== null && canPlace(this.run, card, hex),
       perf: () => {
         const f = this.frameMs.slice().sort((a, b) => a - b);

@@ -6,7 +6,7 @@ import type { Instance, Material, Mesh, Renderer } from '@dream/engine';
 import type { Vec3 } from '@dream/format';
 import { Geo, MAT_GLOW, box, buildMesh, cyl, lathe } from '@dream/procgen';
 import { BATTLE_DT, HEX_COUNT, TUNE, hexXZ } from '@hex/kernel';
-import type { Battle, BattleEvent, Board, District, Doctrine, Shot, Terrain, Unit } from '@hex/kernel';
+import type { Battle, BattleEvent, Board, District, Doctrine, Shot, Terrain, Unit, UnitKind } from '@hex/kernel';
 import { TILE_H, districtGeo, shotGeo, tileGeo, unitGeo } from './models';
 import { COL, DOC_COL } from './theme';
 
@@ -129,7 +129,9 @@ export class World {
   private mesh(key: string, g: Geo | (() => Geo)): Mesh {
     let m = this.meshes.get(key);
     if (m === undefined) {
-      m = this.r.createMesh(buildMesh(typeof g === 'function' ? g() : g, key, { ao: false }), this.mats);
+      // 建筑、兵、地块的明暗烘在顶点上（屏幕空间的遮蔽在这么远的镜头下会在大平地上出横纹，关掉了）
+      const baked = key.startsWith('house|') || key.startsWith('unit|') || key.startsWith('tile|');
+      m = this.r.createMesh(buildMesh(typeof g === 'function' ? g() : g, key, { ao: baked ? { rays: 10, distance: 0.45, ground: key.startsWith('tile|') ? null : 0 } : false }), this.mats);
       this.meshes.set(key, m);
     }
     return m;
@@ -181,7 +183,10 @@ export class World {
     }
     const groundPx = paint(512, 512, (g) => {
       if (groundImg !== undefined) {
+        // 生成的草地偏亮偏黄：压暗、压灰一点，兵和旗子才跳得出来
         g.drawImage(groundImg, 0, 0, 512, 512);
+        g.fillStyle = 'rgba(52,64,46,0.42)';
+        g.fillRect(0, 0, 512, 512);
         return;
       }
       g.fillStyle = '#8F9460';
@@ -429,6 +434,28 @@ export class World {
 
   // ───────────────────────── 战场 ─────────────────────────
 
+  /** 开局之后把这一局会用到的兵的网格先搭好（每帧搭两个），免得开战那一下现搭卡一下 */
+  prewarm(player: Doctrine, rivals: readonly Doctrine[]): void {
+    this.warmQueue = [];
+    const add = (kind: UnitKind, era: number, ranged: boolean, team: string, side: 0 | 1): void => {
+      const key = `${kind}|${era}|${ranged ? 1 : 0}|${team}|${side}`;
+      if (!this.meshes.has(`unit|${key}`)) this.warmQueue.push({ key, kind: team === 'merc' ? 'merc' : kind, era, ranged, team: team === 'merc' ? COL.gold : DOC_COL[team as Doctrine], ally: side === 0 });
+    };
+    const sides: [string, 0 | 1][] = [[player, 0], ['merc', 0], ...rivals.map((d): [string, 0 | 1] => [d, 1])];
+    for (let era = 1; era <= 5; era++) {
+      for (const [team, side] of sides) {
+        add('line', era, false, team, side);
+        add('line', era, true, team, side);
+        if (team !== 'merc') {
+          add('guard', era, false, team, side);
+          add('titan', era, false, team, side);
+          add('swarmling', era, false, team, side);
+        }
+      }
+    }
+  }
+  private warmQueue: { key: string; kind: UnitKind; era: number; ranged: boolean; team: Vec3; ally: boolean }[] = [];
+
   private unitKey(u: Unit, b: Battle): string {
     return `${u.kind}|${u.era}|${u.ranged ? 1 : 0}|${u.golden ? 'merc' : b.sides[u.side].doctrine}|${u.side}`;
   }
@@ -572,6 +599,10 @@ export class World {
 
   update(dt: number, aspect: number): void {
     this.time += dt;
+    for (let k = 0; k < 2 && this.warmQueue.length > 0; k++) {
+      const w = this.warmQueue.shift()!;
+      this.mesh(`unit|${w.key}`, () => unitGeo(w.kind, w.era, w.ranged, w.team, w.ally));
+    }
     this.aspectFit = Math.max(1, 16 / 9 / Math.max(0.5, aspect));
     this.applyCamera(1 - Math.exp(-dt * 5.5));
     // 建筑的弹一下
@@ -617,8 +648,8 @@ function applyLook(r: Renderer): void {
   c.yaw = 0;
   c.distance = 26;
   c.fov = (30 * Math.PI) / 180;
-  c.near = 0.5;
-  c.far = 400;
+  c.near = 2;
+  c.far = 320;
 
   r.light.direction = [-0.5, 1, 0.42];
   r.light.color = [1.15, 1.05, 0.9];
@@ -656,9 +687,9 @@ function applyLook(r: Renderer): void {
   p.vignetteOuter = 1.3;
   p.vignetteColor = [0.03, 0.05, 0.08];
   p.keepWidth = 0;
-  p.ao = 0.6;
-  p.aoRadius = 0.45;
-  p.aoDistance = 60;
+  p.ao = 0;
+  p.aoRadius = 0.16;
+  p.aoDistance = 45;
   r.bloom.strength = 0.3;
   r.bloom.threshold = 1.15;
 }

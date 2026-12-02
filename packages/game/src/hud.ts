@@ -225,7 +225,7 @@ function hexPanel(h: HudHost, run: Run, ev: Eval): UiNode | null {
         art(h, d, 52),
         col({ layout: { gap: 3, grow: 1 } }, [
           row({ layout: { gap: 6, align: 'center' } }, [T(def.name, 17, C.ink, 800, { id: 'hex-name' }), tag(CAT_NAME[def.cat], CAT_UI[def.cat], 11)]),
-          T(`${hex.level} 级 · ${ERA[hex.era - 1]!.name}时代${st?.inTriangle === true ? ' · 三角共鸣 ×' + TUNE.triangle : ''}`, 12.5, st?.inTriangle === true ? C.brass : C.inkSoft, 400, { id: 'hex-state' }),
+          T(`${hex.level} 级 · ${ERA[hex.era - 1]!.name}${st?.inTriangle === true ? ' · 三角 ×' + TUNE.triangle : '时代'}`, 12.5, st?.inTriangle === true ? C.brass : C.inkSoft, 400, { id: 'hex-state' }),
         ]),
       ]),
     );

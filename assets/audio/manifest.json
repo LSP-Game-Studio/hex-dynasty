@@ -1,0 +1,73 @@
+{
+  "amb_build": [
+    "amb_build.ogg"
+  ],
+  "amb_battle": [
+    "amb_battle.ogg"
+  ],
+  "place": [
+    "place_1.ogg",
+    "place_2.ogg"
+  ],
+  "triangle": [
+    "triangle.ogg"
+  ],
+  "eraup": [
+    "eraup.ogg"
+  ],
+  "expand": [
+    "expand.ogg"
+  ],
+  "coins": [
+    "coins.ogg"
+  ],
+  "horn": [
+    "horn.ogg"
+  ],
+  "shot1": [
+    "shot1_1.ogg",
+    "shot1_2.ogg"
+  ],
+  "shot2": [
+    "shot2_1.ogg",
+    "shot2_2.ogg"
+  ],
+  "shot3": [
+    "shot3_1.ogg",
+    "shot3_2.ogg"
+  ],
+  "shot4": [
+    "shot4_1.ogg",
+    "shot4_2.ogg"
+  ],
+  "shot5": [
+    "shot5_1.ogg",
+    "shot5_2.ogg"
+  ],
+  "tower": [
+    "tower_1.ogg",
+    "tower_2.ogg"
+  ],
+  "heavy": [
+    "heavy_1.ogg",
+    "heavy_2.ogg"
+  ],
+  "strike1": [
+    "strike1.ogg"
+  ],
+  "strike3": [
+    "strike3.ogg"
+  ],
+  "strike5": [
+    "strike5.ogg"
+  ],
+  "merc": [
+    "merc.ogg"
+  ],
+  "win": [
+    "win.ogg"
+  ],
+  "lose": [
+    "lose.ogg"
+  ]
+}

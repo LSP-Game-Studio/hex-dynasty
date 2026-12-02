@@ -1,0 +1,71 @@
+{
+  "doc": "每张图：提示词、种子、为什么挑它。模型：Qwen Image 2.1（25 步 euler）。",
+  "images": {
+    "capital": {
+      "file": "capital.png",
+      "prompt": "Game icon illustration of a walled royal keep with a tall central tower and a large golden banner, a single small building as an isometric miniature diorama standing on a round patch of grass, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 302,
+      "why": "城堡大、旗子清楚、占满画面；301 的城小一圈"
+    },
+    "barracks": {
+      "file": "barracks.png",
+      "prompt": "Game icon illustration of a military barracks, a long timber hall with red roof, a training yard with wooden dummies and a rack of spears and shields, a red flag, a single small building as an isometric miniature diorama standing on a round patch of grass, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 302,
+      "why": "木人桩和兵器架看得清；301 的操场是空的"
+    },
+    "forge": {
+      "file": "forge.png",
+      "prompt": "Game icon illustration of a blacksmith forge workshop with a tall brick chimney, a glowing orange furnace opening and an anvil outside, a single small building as an isometric miniature diorama standing on a round patch of grass, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 302,
+      "why": "炉火和铁砧更大，缩到小图也认得出"
+    },
+    "farm": {
+      "file": "farm.png",
+      "prompt": "Game icon illustration of a small farm with neat rows of golden wheat, a little red barn and a wooden windmill, a single small building as an isometric miniature diorama standing on a round patch of grass, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 301,
+      "why": "一排排麦田、红仓、风车三样都清楚"
+    },
+    "academy": {
+      "file": "academy.png",
+      "prompt": "Game icon illustration of a small academy with white marble columns, a blue dome roof and a brass telescope pointing at the sky, a single small building as an isometric miniature diorama standing on a round patch of grass, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 301,
+      "why": "圆顶和望远镜紧凑，占满画面"
+    },
+    "market": {
+      "file": "market.png",
+      "prompt": "Game icon illustration of a market with three stalls under striped red and yellow awnings, wooden crates and a pile of gold coins, a single small building as an isometric miniature diorama standing on a round patch of grass, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 302,
+      "why": "条纹棚子大、金币明显"
+    },
+    "tower": {
+      "file": "tower.png",
+      "prompt": "Game icon illustration of a tall round stone watchtower with battlements and a large wooden ballista on top, a single small building as an isometric miniature diorama standing on a round patch of grass, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 302,
+      "why": "塔占满画面，顶上的弩炮清楚"
+    },
+    "foundry": {
+      "file": "foundry.png",
+      "prompt": "Game icon illustration of a heavy industrial foundry where a giant iron statue of a warrior is being assembled under a gantry crane, a pool of glowing molten metal, a single small building as an isometric miniature diorama standing on a round patch of grass, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 301,
+      "why": "正在组装的巨像一眼看得见；302 太杂"
+    },
+    "hive": {
+      "file": "hive.png",
+      "prompt": "Game icon illustration of a strange organic insect hive mound made of dark red resin with many round holes, a magenta glow from inside, a few large beetles crawling on it, a single small building as an isometric miniature diorama standing on a round patch of grass, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 302,
+      "why": "孔洞清楚、占满画面"
+    },
+    "reactor": {
+      "file": "reactor.png",
+      "prompt": "Game icon illustration of a futuristic fusion reactor, a white cooling tower beside a glowing cyan energy sphere held in a metal ring, a single small building as an isometric miniature diorama standing on a round patch of grass, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 301,
+      "why": "环里的发光球最显眼"
+    },
+    "mint": {
+      "file": "mint.png",
+      "prompt": "Game icon illustration of a treasury mint building with a shining golden dome, a heavy vault door and tall stacks of gold coins in front, a single small building as an isometric miniature diorama standing on a round patch of grass, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 302,
+      "why": "金顶和金币堆更大"
+    }
+  }
+}

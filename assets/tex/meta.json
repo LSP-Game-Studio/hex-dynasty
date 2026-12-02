@@ -1,0 +1,11 @@
+{
+  "doc": "每张图：提示词、种子、为什么挑它。模型：Qwen Image 2.1（25 步 euler）。",
+  "images": {
+    "ground": {
+      "file": "ground.jpg",
+      "prompt": "Top-down orthographic view of a painted game terrain texture filling the whole frame, dry short grassland with patches of bare tan earth and small tufts of green grass, soft hand-painted look, muted olive and ochre colors, low contrast, even flat diffuse lighting with no shadows, nothing on it, no objects, no paths, no text, seamless tiling texture",
+      "seed": 301,
+      "why": "有土有草、有点变化；302 太平"
+    }
+  }
+}

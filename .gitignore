@@ -20,3 +20,6 @@ apps/web/qa/out/
 # Python 的字节码缓存
 __pycache__/
 
+
+# 生成素材的候选（不入库）
+.cache/

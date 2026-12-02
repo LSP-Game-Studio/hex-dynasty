@@ -28,12 +28,45 @@ export class NullSound implements Sound {
 
 export type SampleManifest = Record<string, string[]>;
 
+interface Clip {
+  buf: AudioBuffer;
+  /** 前面空着的那一截（秒）：放的时候跳过 */
+  offset: number;
+  /** 把峰值拉到差不多一样响 */
+  gain: number;
+}
+/** 生成的音效前面常空着一小截、响度也不齐：量一下峰值和从哪开始出声 */
+function prep(buf: AudioBuffer): Clip {
+  const d = buf.getChannelData(0);
+  let peak = 1e-6;
+  for (let i = 0; i < d.length; i++) peak = Math.max(peak, Math.abs(d[i]!));
+  let first = 0;
+  while (first < d.length && Math.abs(d[first]!) < peak * 0.05) first++;
+  return { buf, offset: Math.max(0, first / buf.sampleRate - 0.004), gain: Math.min(4, 0.6 / peak) };
+}
+
+/** 把一段环境声做成首尾接得上的：末尾 1.5 秒叠进开头（等功率交叉），循环时听不出接缝 */
+function seamless(ac: AudioContext, buf: AudioBuffer): AudioBuffer {
+  const fade = Math.min(Math.floor(buf.sampleRate * 1.5), Math.floor(buf.length / 4));
+  const n = buf.length - fade;
+  const out = ac.createBuffer(buf.numberOfChannels, n, buf.sampleRate);
+  for (let c = 0; c < buf.numberOfChannels; c++) {
+    const src = buf.getChannelData(c), dst = out.getChannelData(c);
+    for (let i = 0; i < n; i++) dst[i] = src[i]!;
+    for (let i = 0; i < fade; i++) {
+      const t = i / fade;
+      dst[i] = src[i]! * Math.sin((t * Math.PI) / 2) + src[n + i]! * Math.cos((t * Math.PI) / 2);
+    }
+  }
+  return out;
+}
+
 export class SynthSound implements Sound {
   private ac: AudioContext | null = null;
   private master: GainNode | null = null;
   private muted = false;
   private readonly last = new Map<string, number>();
-  private readonly samples = new Map<string, AudioBuffer[]>();
+  private readonly samples = new Map<string, Clip[]>();
   private pending: { manifest: SampleManifest; urlOf: (file: string) => string | null } | null = null;
   private amb: { mode: number; stop: () => void } | null = null;
   private wantMode = -1;
@@ -78,12 +111,13 @@ export class SynthSound implements Sound {
     if (ac === null) return;
     this.pending = null;
     for (const [name, files] of Object.entries(manifest)) {
-      const list: AudioBuffer[] = [];
+      const list: Clip[] = [];
       for (const f of files) {
         const url = urlOf(f);
         if (url === null) continue;
         try {
-          list.push(await ac.decodeAudioData(await (await fetch(url)).arrayBuffer()));
+          const buf = await ac.decodeAudioData(await (await fetch(url)).arrayBuffer());
+          list.push(prep(name.startsWith('amb_') ? seamless(ac, buf) : buf));
         } catch {
           // 读不了就当没有这一条：照旧现合成
         }
@@ -102,14 +136,15 @@ export class SynthSound implements Sound {
   private sample(name: string, gain: number, rate = 1): boolean {
     const ac = this.ac, list = this.samples.get(name);
     if (ac === null || this.master === null || list === undefined) return false;
+    const clip = list[Math.floor(Math.random() * list.length)]!;
     const src = ac.createBufferSource();
-    src.buffer = list[Math.floor(Math.random() * list.length)]!;
+    src.buffer = clip.buf;
     src.playbackRate.value = rate;
     const g = ac.createGain();
-    g.gain.value = gain;
+    g.gain.value = gain * clip.gain;
     src.connect(g);
     g.connect(this.master);
-    src.start();
+    src.start(ac.currentTime, clip.offset);
     this.samplesPlayed++;
     return true;
   }
@@ -202,8 +237,10 @@ export class SynthSound implements Sound {
   shot(era: number, tower: boolean): void {
     if (this.ac === null) return;
     const key = tower ? `tower${era}` : `shot${era}`;
-    if (!this.gate(key, tower ? 0.12 : 0.085)) return;
-    if (this.sample(tower ? 'tower' : `shot${era}`, tower ? 0.45 : 0.32, 0.92 + Math.random() * 0.16)) return;
+    // 生成的出手声比合成的长：间隔拉开一点，别糊成一片
+    const sampled = this.samples.has(tower ? 'tower' : `shot${era}`);
+    if (!this.gate(key, tower ? 0.16 : sampled ? 0.13 : 0.085)) return;
+    if (this.sample(tower ? 'tower' : `shot${era}`, tower ? 0.4 : 0.26, 0.9 + Math.random() * 0.2)) return;
     const g = tower ? 1.5 : 1;
     if (era <= 1) this.tone(190, 85, 0.07, 'triangle', 0.07 * g);
     else if (era === 2) { this.tone(540, 260, 0.07, 'triangle', 0.05 * g); this.noise(0.05, 0.03 * g, 1500, 6000); }
@@ -242,10 +279,10 @@ export class SynthSound implements Sound {
     const list = this.samples.get(mode === 0 ? 'amb_build' : 'amb_battle');
     if (list !== undefined) {
       const src = ac.createBufferSource();
-      src.buffer = list[0]!;
+      src.buffer = list[0]!.buf;
       src.loop = true;
       const g = ac.createGain();
-      g.gain.value = mode === 0 ? 0.35 : 0.4;
+      g.gain.value = (mode === 0 ? 0.22 : 0.26) * list[0]!.gain;
       src.connect(g);
       g.connect(out);
       src.start();

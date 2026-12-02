@@ -1,23 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { NOTHING, RANDOM, SCORE } from './bot';
+import { CASUAL, COMBO, GREEDY, NOTHING, RANDOM, playRun } from './bot';
 import { runs, summarize } from './play';
 
-// 验收表的小样本版：数不准（每格 24 局），只看方向对不对。准的看 pnpm sim。
+// 验收表的小样本版：数不准（每格十几二十局），只看方向对不对。准的看 pnpm sim。
 describe('验收的方向', () => {
-  it('认真摆的赢得比乱摆的多得多，什么都不建的一局不赢', () => {
-    const score = summarize(runs('forge', SCORE, 24));
-    const random = summarize(runs('forge', RANDOM, 24));
-    const nothing = summarize(runs('forge', NOTHING, 24));
-    expect(score.win).toBeGreaterThan(0.4);
-    expect(random.win).toBeLessThan(0.25);
-    expect(score.win - random.win).toBeGreaterThan(0.3);
+  it('标准难度：认真摆的赢得多，什么都不建的一局不赢，乱摆的不比认真摆的好', () => {
+    const greedy = summarize(runs('egypt', GREEDY, 20));
+    const random = summarize(runs('egypt', RANDOM, 20));
+    const nothing = summarize(runs('egypt', NOTHING, 20));
+    expect(greedy.win).toBeGreaterThan(0.6);
     expect(nothing.win).toBe(0);
-    expect(score.triShare).toBeGreaterThan(random.triShare + 0.15);
-    expect(score.startTriangles).toBe(0);
+    expect(greedy.win).toBeGreaterThan(random.win);
+    expect(greedy.maxActs).toBeLessThanOrEqual(4);
+  });
+  it('随手摆的头三场多半能赢两场；神王比标准难', () => {
+    const casual = summarize(runs('qin', CASUAL, 20));
+    expect(casual.early).toBeGreaterThan(0.75);
+    const std = summarize(runs('greece', GREEDY, 16));
+    const hard = summarize(runs('greece', GREEDY, 16, 2));
+    expect(hard.win).toBeLessThanOrEqual(std.win);
   });
   it('仗打得够久，没有一照面就结束的', () => {
-    const s = summarize(runs('swarm', SCORE, 16));
+    const s = summarize(runs('aztec', GREEDY, 16));
     expect(s.matchedSeconds).toBeGreaterThan(10);
     expect(s.quick).toBeLessThan(0.05);
+  });
+  it('同一个种子同一局', () => {
+    expect(playRun(4242, 'qin', 1, COMBO)).toEqual(playRun(4242, 'qin', 1, COMBO));
   });
 });

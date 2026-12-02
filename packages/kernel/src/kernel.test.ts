@@ -1,354 +1,369 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ARCS, HEX_COUNT, HEX_RING, MAX_LEVEL, NEIGHBORS, TIERS, TRIPLES, TUNE, WINS_NEEDED, beginBattle, bribe, buyBribe, buyMercs, createBattle, createMeta, createRng, createRun, endBattle,
-  evalPlayer, evaluate, expand, expandCost, generateBoard, hireMercs, modernize, modernizeCost, move, packTriangles, parseMeta, place, planTiling, previewPlace, recordRun, redraw,
-  redrawCost, runBattle, sell, serializeMeta, setTarget, squadPower, stepBattle, strike, takeLoot, upgrade, upgradeCost,
+  ALL_CARDS, CARD, EMPIRES, HEX_COUNT, MAX_ACTS, PRESETS, TUNE, beginBattle, canMerge, canPlace, cloneBoard, createBattle, createMeta, createRng, createRun, endBattle, evalPlayer, evaluate,
+  expand, findWalls, generateBoard, linkTarget, merge, move, parseMeta, place, playerTier, preset, recordRun, redraw, rngInt, rotate, runBattle, runCascade, sell, serializeMeta, stepBattle, takeLoot,
+  tierOf, upgrade,
 } from './index';
-import type { Board, District, Eval, Run, Squad, Terrain } from './index';
+import type { Board, CardType, Squad } from './index';
 
-/** 一座全开、全是沃野的空岛（都城在中间） */
-function blank(terrain: Terrain = 'plains'): Board {
-  const hexes = Array.from({ length: HEX_COUNT }, (_, i) => ({ terrain, unlocked: true, district: i === 0 ? ('capital' as District) : null, level: i === 0 ? 1 : 0, era: 1 }));
+function blank(): Board {
+  const hexes = Array.from({ length: HEX_COUNT }, () => ({ terrain: 'plains' as const, unlocked: true, card: null as CardType | null, level: 0, rot: 0 }));
+  hexes[0]!.card = 'capital';
+  hexes[0]!.level = 1;
   return { hexes };
 }
-function put(b: Board, i: number, d: District, level = 1, era = 1): void {
-  Object.assign(b.hexes[i]!, { district: d, level, era });
+function put(b: Board, hex: number, card: CardType, level = 1, rot = 0): void {
+  const h = b.hexes[hex]!;
+  h.card = card; h.level = level; h.rot = rot;
 }
-const squadAt = (ev: Eval, i: number): Squad => ev.stats[i]!.squad!;
-const army = (squads: Squad[]): Eval => ({ stats: [], triangles: [], gold: 0, sci: 0, squads, towers: [], strikeRate: 1, capitalEra: 1, mercMul: 1, mercExtra: 0, power: 0, units: 0 });
-const line = (era: number, count: number): Squad => ({ kind: 'line', era, count, hp: TUNE.eraHp[era - 1]!, dmg: TUNE.eraDmg[era - 1]!, rate: 1, split: false, from: 1 });
 
-describe('岛', () => {
-  it('19 格，邻接是对称的，不含都城的小三角有 18 个', () => {
-    expect(HEX_RING.filter((r) => r === 1).length).toBe(6);
-    expect(HEX_RING.filter((r) => r === 2).length).toBe(12);
-    NEIGHBORS.forEach((ns, i) => ns.forEach((j) => expect(NEIGHBORS[j]).toContain(i)));
-    expect(NEIGHBORS[0]!.length).toBe(6);
-    expect(TRIPLES.length).toBe(18);
-    expect(ARCS.flat().sort((a, b) => a - b)).toEqual([7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+describe('连锁：怎么走', () => {
+  it('农庄向周围六格各发一道；王城和空地不收', () => {
+    const b = blank();
+    put(b, 1, 'farm'); put(b, 2, 'barracks'); put(b, 7, 'tower');
+    const c = runCascade(b);
+    expect(c.acts[2]).toBe(1);
+    expect(c.acts[7]).toBe(1);
+    expect(c.acts[0]).toBe(0);
+    expect(c.pulses.length).toBe(2);
+    expect(c.waves).toBe(1);
   });
-  it('开局只开内圈，带兵营和主义建筑，两座不相邻，没有三角', () => {
-    for (let s = 1; s <= 200; s++) {
-      const b = generateBoard(createRng(s), (['forge', 'swarm', 'tech', 'gold'] as const)[s % 4]!);
-      const built = b.hexes.map((h, i) => (h.district !== null && i > 0 ? i : -1)).filter((i) => i > 0);
-      expect(built.length).toBe(2);
-      expect(NEIGHBORS[built[0]!]).not.toContain(built[1]);
-      expect(b.hexes.filter((h) => h.unlocked).length).toBe(7);
-      expect(b.hexes.filter((h) => h.terrain === 'mountain').length).toBe(3);
-      expect(packTriangles(b).length).toBe(0);
+  it('二级农庄隔一拍再发一次', () => {
+    const b = blank();
+    put(b, 1, 'farm', 2); put(b, 2, 'barracks');
+    const c = runCascade(b);
+    expect(c.acts[2]).toBe(2);
+    expect(c.pulses.map((p) => p.wave)).toEqual([0, 2]);
+  });
+  it('金字塔朝正前方射一道光：沿途的建筑都亮，圣山挡住', () => {
+    const b = blank();
+    // 17–6–0–3–11 是一条直线（方向 0 = 朝东）
+    put(b, 17, 'pyramid', 1, 0); put(b, 6, 'barracks'); put(b, 3, 'tower'); put(b, 11, 'barracks');
+    let c = runCascade(b);
+    expect([c.acts[6], c.acts[3], c.acts[11]]).toEqual([1, 1, 1]);
+    b.hexes[3]!.card = null;
+    b.hexes[3]!.terrain = 'mountain';
+    c = runCascade(b);
+    expect([c.acts[6], c.acts[11]]).toEqual([1, 0]);
+    // 转个方向就照不到了
+    b.hexes[17]!.rot = 3;
+    expect(runCascade(b).acts[6]).toBe(0);
+  });
+  it('方尖碑：朝前方三个方向各折一道，打到那个方向上的第一座建筑，威力 +30%，不回射来处', () => {
+    const b = blank();
+    // 方尖碑在 3 朝东：三道光打到 10、11、12；农庄在 4 点它
+    put(b, 4, 'farm'); put(b, 3, 'obelisk', 1, 0); put(b, 10, 'tower'); put(b, 11, 'tower'); put(b, 12, 'tower');
+    const c = runCascade(b);
+    expect(c.acts[3]).toBe(1);
+    expect(c.acts[10]).toBe(1);
+    expect(c.acts[11]).toBe(1);
+    // 12 挨着农庄，自己收一道，再收方尖碑折来的一道
+    expect(c.acts[12]).toBe(2);
+    expect(c.charge[10]).toBeCloseTo(TUNE.farmPlains * TUNE.obeliskPower[0]!, 5);
+    // 朝西：三个方向里有一个正对着农庄——不回射
+    b.hexes[3]!.rot = 2;
+    const back = runCascade(b);
+    expect(back.pulses.some((p) => p.from === 3 && p.to === 4)).toBe(false);
+  });
+  it('长城：两座烽火台在一条直线上就连成墙；墙外来的脉冲点到一座，其余由近到远一拍一座', () => {
+    const b = blank();
+    // 18–1–2–10 是一条直线
+    put(b, 18, 'beacon'); put(b, 1, 'barracks'); put(b, 2, 'tower'); put(b, 10, 'beacon'); put(b, 17, 'farm');
+    expect(findWalls(b)).toEqual([[18, 1, 2, 10]]);
+    const c = runCascade(b);
+    expect([c.acts[18], c.acts[1], c.acts[2], c.acts[10]]).toEqual([1, 1, 1, 1]);
+    expect(c.pulses.filter((p) => p.kind === 'wall').map((p) => [p.to, p.wave])).toEqual([[1, 1], [2, 2], [10, 3]]);
+    // 中间隔着圣山就连不成
+    b.hexes[2]!.card = null;
+    b.hexes[2]!.terrain = 'mountain';
+    expect(findWalls(b)).toEqual([]);
+  });
+  it('星环塔：把收到的脉冲传给恰好隔两格的那一座；邻格的词条也带过去', () => {
+    const b = blank();
+    // 塔在 2，连着 4（隔两格）；农庄在 1 点塔；塔旁边一座雷神殿
+    put(b, 1, 'farm'); put(b, 2, 'starring', 1, 4); put(b, 4, 'barracks'); put(b, 3, 'thunder');
+    expect(linkTarget(b, 2)).toBe(4);
+    const ev = evaluate(b, 'greece');
+    expect(ev.cascade.acts[4]).toBe(1);
+    // 4 自己挨着 3 上的雷神殿；把雷神殿挪到只挨着塔的 9 上，词条照样带过去
+    b.hexes[3]!.card = null;
+    put(b, 9, 'thunder');
+    const far = evaluate(b, 'greece');
+    expect(far.squads[far.stats[4]!.squad]!.traits.thunder).toBeGreaterThan(0);
+  });
+});
+
+describe('连锁：什么样的环都会停', () => {
+  const check = (b: Board): void => {
+    const c = runCascade(b);
+    for (const a of c.acts) expect(a).toBeLessThanOrEqual(MAX_ACTS);
+    // 收下的脉冲不超过 18 座 × 4 次；送到的也有界
+    expect(c.pulses.filter((p) => p.ok).length).toBeLessThanOrEqual(18 * MAX_ACTS);
+    expect(c.pulses.length).toBeLessThan(1200);
+    expect(c.waves).toBeLessThan(64);
+    // 再算一遍，一模一样
+    expect(runCascade(b)).toEqual(c);
+  };
+  it('两座星环塔互相连着（A↔B）', () => {
+    const b = blank();
+    put(b, 2, 'starring', 1, 4); put(b, 4, 'starring', 1, 2); put(b, 1, 'farm', 3); put(b, 3, 'farm', 3);
+    check(b);
+    expect(runCascade(b).acts[2]).toBe(MAX_ACTS);
+  });
+  it('三座星环塔连成一圈', () => {
+    const b = blank();
+    // 1 → 3 → 5 → 1 两两隔两格
+    put(b, 1, 'starring', 1, 3); put(b, 3, 'starring', 1, 5); put(b, 5, 'starring', 1, 1); put(b, 2, 'farm', 3); put(b, 4, 'farm', 3); put(b, 6, 'farm', 3);
+    check(b);
+  });
+  it('长城 + 方尖碑 + 星环塔搅在一起', () => {
+    const b = blank();
+    put(b, 18, 'beacon'); put(b, 1, 'obelisk', 1, 3); put(b, 2, 'starring', 1, 18); put(b, 10, 'beacon');
+    put(b, 17, 'farm', 3); put(b, 7, 'farm', 3); put(b, 9, 'beacon'); put(b, 5, 'beacon'); put(b, 15, 'obelisk', 1, 5); put(b, 6, 'pyramid', 1, 0);
+    put(b, 3, 'obelisk', 1, 3); put(b, 11, 'starring', 1, 6); put(b, 4, 'bloodaltar');
+    check(b);
+  });
+  it('乱摆三千座岛：每座都停、都不超上限、重算一致', () => {
+    const r = createRng(42);
+    for (let n = 0; n < 3000; n++) {
+      const b = generateBoard(r);
+      for (let i = 1; i < HEX_COUNT; i++) {
+        const h = b.hexes[i]!;
+        h.unlocked = true;
+        if (h.terrain === 'mountain' || rngInt(r, 10) === 0) continue;
+        // 传导和起点多放一些，专挑容易成环的
+        const loopy: CardType[] = ['starring', 'obelisk', 'beacon', 'farm', 'pyramid', 'bloodaltar'];
+        h.card = rngInt(r, 2) === 0 ? loopy[rngInt(r, loopy.length)]! : ALL_CARDS[rngInt(r, ALL_CARDS.length)]!;
+        h.level = 1 + rngInt(r, 3);
+        h.rot = CARD[h.card].orient === 'link' ? rngInt(r, HEX_COUNT) : rngInt(r, 6);
+      }
+      check(b);
     }
   });
 });
 
-describe('三角共鸣', () => {
-  const t = TRIPLES[0]!;
-  it('三格两两相邻、军事 / 工农 / 文教各一才算', () => {
-    const b = blank();
-    put(b, t[0], 'barracks'); put(b, t[1], 'farm'); put(b, t[2], 'academy');
-    expect(packTriangles(b)).toEqual([t]);
-    put(b, t[2], 'forge');
-    expect(packTriangles(b)).toEqual([]);
+describe('五套招牌连锁', () => {
+  it('太阳长城：狼烟扫过连弩和金字塔；连弩带日炎、开战多一波齐射；金字塔过载', () => {
+    const p = preset('sunwall')!;
+    const ev = evaluate(p.board, p.empire);
+    const c = ev.cascade;
+    expect(c.walls).toEqual([[18, 1, 2, 10]]);
+    expect(c.pulses.some((x) => x.kind === 'wall' && x.to === 1 && x.ok)).toBe(true);
+    expect(c.pulses.some((x) => x.kind === 'beam' && x.from === 2 && x.to === 1 && x.ok)).toBe(true);
+    const xbow = ev.towers[ev.stats[1]!.tower]!;
+    expect(xbow.kind).toBe('crossbow');
+    expect(xbow.traits.sun).toBeGreaterThan(0);
+    expect(xbow.volley).toBeGreaterThan(0);
+    expect(c.acts[2]).toBeGreaterThanOrEqual(2);
+    expect(ev.pyramids[0]!.dmg).toBeGreaterThan(TUNE.pyramidDmg * 1.4);
   });
-  it('每格只属于一个三角：共用格子的两个三角只成一个', () => {
-    const b = blank();
-    const other = TRIPLES.find((x) => x !== t && x.filter((i) => t.includes(i)).length === 2)!;
-    const extra = other.find((i) => !t.includes(i))!;
-    const shared = t.filter((i) => other.includes(i));
-    const lone = t.find((i) => !other.includes(i))!;
-    put(b, shared[0]!, 'barracks'); put(b, shared[1]!, 'farm'); put(b, lone, 'academy'); put(b, extra, 'market');
-    expect(packTriangles(b).length).toBe(1);
+  it('不死豹神：豹武士同时带绷带和锯刃', () => {
+    const p = preset('undead')!;
+    const ev = evaluate(p.board, p.empire);
+    const s = ev.squads[ev.stats[1]!.squad]!;
+    expect(s.kind).toBe('jaguar');
+    expect(s.traits.bandage).toBeGreaterThan(0);
+    expect(s.traits.obsidian).toBeGreaterThan(1);
+    // 打一仗：真有豹武士倒下又爬起来
+    const b = createBattle({ ev, empire: p.empire, tier: 1, stat: 1 }, { ev: evaluate(PRESETS[4]!.board, 'qin'), empire: 'qin', tier: 1, stat: 1 }, 7, { record: true, autoPlayer: true });
+    let revived = 0;
+    while (!b.over) {
+      stepBattle(b);
+      revived += b.events.filter((e) => e.k === 'revive').length;
+      b.events.length = 0;
+    }
+    expect(revived).toBeGreaterThan(0);
   });
-  it('三角里的建筑自己的产出乘上去', () => {
-    const b = blank();
-    put(b, t[0], 'barracks'); put(b, t[1], 'forge'); put(b, t[2], 'academy');
-    const inTri = evaluate(b, 'forge');
-    put(b, t[2], 'tower');
-    const not = evaluate(b, 'forge');
-    expect(squadAt(inTri, t[0]).count).toBe(Math.round(TUNE.barracksCount * TUNE.triangle));
-    expect(squadAt(not, t[0]).count).toBe(TUNE.barracksCount);
+  it('方尖碑三折：三座雷神殿都存了雷；历法石挨着一座', () => {
+    const p = preset('prism')!;
+    const ev = evaluate(p.board, p.empire);
+    for (const t of [10, 11, 12]) expect(ev.cascade.acts[t]).toBeGreaterThanOrEqual(2);
+    expect(ev.cascade.pulses.filter((x) => x.from === 3 && x.kind === 'beam' && x.wave === 1).map((x) => x.to).sort()).toEqual([10, 11, 12]);
+    expect(ev.bolts.reduce((s, b) => s + b.n, 0)).toBeGreaterThanOrEqual(8);
+    expect(ev.calendars[0]!.hexes).toContain(12);
+    // 开战第 1 秒起真的劈下来；5 秒后历法石再催一道
+    const b = createBattle({ ev, empire: p.empire, tier: 1, stat: 1 }, { ev: evaluate(PRESETS[4]!.board, 'qin'), empire: 'qin', tier: 1, stat: 1 }, 3, { record: true, autoPlayer: false });
+    let early = 0, turn = 0;
+    while (!b.over && b.t < 7) {
+      stepBattle(b);
+      for (const e of b.events) {
+        if (e.k === 'bolt' && e.side === 0 && b.t < 3) early++;
+        if (e.k === 'turn' && e.side === 0) turn++;
+      }
+      b.events.length = 0;
+    }
+    expect(early).toBeGreaterThanOrEqual(8);
+    expect(turn).toBeGreaterThanOrEqual(1);
   });
-  it('规划：只看地形，平均能分出约四组', () => {
-    let n = 0;
-    for (let s = 1; s <= 100; s++) n += planTiling(generateBoard(createRng(s), 'forge')).length;
-    expect(n / 100).toBeGreaterThan(3.7);
-    expect(n / 100).toBeLessThan(4.3);
+  it('隔空献祭：墙上的星环塔把两道狼烟传进血祭坛，召出两条羽蛇', () => {
+    const p = preset('twins')!;
+    const ev = evaluate(p.board, p.empire);
+    expect(ev.cascade.pulses.filter((x) => x.kind === 'link' && x.from === 2 && x.to === 4 && x.ok).length).toBe(2);
+    const s = ev.squads[ev.stats[4]!.squad]!;
+    expect(s.kind).toBe('serpent');
+    expect(s.count).toBe(2);
+  });
+  it('十二金人：巨像和重盾都披甲带电；巨像多一层青铜', () => {
+    const p = preset('colossus')!;
+    const ev = evaluate(p.board, p.empire);
+    const col = ev.squads[ev.stats[2]!.squad]!, hop = ev.squads[ev.stats[10]!.squad]!;
+    expect(col.kind).toBe('colossus');
+    expect(hop.kind).toBe('hoplite');
+    for (const s of [col, hop]) {
+      expect(s.traits.bronze).toBeGreaterThan(0);
+      expect(s.traits.thunder).toBeGreaterThan(0);
+    }
+    expect(ev.cascade.acts[2]).toBe(1);
+    const bare = cloneBoard(p.board);
+    bare.hexes[1]!.card = null;
+    const before = evaluate(bare, p.empire);
+    expect(col.hp).toBeGreaterThan(before.squads[before.stats[2]!.squad]!.hp);
   });
 });
 
-describe('相邻', () => {
-  const [a, n1] = [1, NEIGHBORS[1]!.find((i) => i !== 0)!];
-  it('农田给邻格兵营添人，熔炉给邻格兵营添体格；主义再加一截', () => {
-    const b = blank('forest');
-    b.hexes[a]!.terrain = 'ore';
-    put(b, a, 'barracks');
-    const base = squadAt(evaluate(b, 'tech'), a);
-    put(b, n1, 'farm');
-    expect(squadAt(evaluate(b, 'tech'), a).count).toBeGreaterThan(base.count);
-    expect(squadAt(evaluate(b, 'swarm'), a).count).toBeGreaterThanOrEqual(squadAt(evaluate(b, 'tech'), a).count);
-    put(b, n1, 'forge');
-    const f = squadAt(evaluate(b, 'tech'), a);
-    expect(f.hp).toBeGreaterThan(base.hp);
-    expect(f.dmg).toBeGreaterThan(base.dmg);
-    expect(squadAt(evaluate(b, 'forge'), a).hp).toBeGreaterThan(f.hp);
+describe('一局的规则', () => {
+  it('开局：一座校场、四张牌、没有连锁；同一个种子同一局', () => {
+    for (const e of EMPIRES) {
+      const run = createRun(77, e);
+      expect(run.hand.length).toBe(4);
+      expect(run.board.hexes.filter((h) => h.card !== null).length).toBe(2);
+      expect(evalPlayer(run).cascade.pulses.length).toBe(0);
+      expect(createRun(77, e)).toEqual(run);
+      expect(run.rivals.map((r) => r.empire).sort()).toEqual(EMPIRES.filter((x) => x !== e).slice().sort());
+    }
   });
-  it('学院靠着山岭、地热多出科研；商埠在河谷上、邻着建筑多出金币', () => {
-    const b = blank();
-    put(b, a, 'academy');
-    const plain = evaluate(b, 'forge').sci;
-    b.hexes[n1]!.terrain = 'mountain';
-    expect(evaluate(b, 'forge').sci).toBe(plain + TUNE.academyAdj);
-    put(b, a, 'market');
-    const g0 = evaluate(b, 'forge').gold;
-    b.hexes[a]!.terrain = 'river';
-    expect(evaluate(b, 'forge').gold).toBeGreaterThan(g0);
-  });
-  it('一座建筑的时代只管它自己：兵营的兵跟着兵营的时代走', () => {
-    const b = blank();
-    put(b, a, 'barracks', 1, 4); put(b, n1, 'barracks', 1, 1);
-    const ev = evaluate(b, 'forge');
-    expect(squadAt(ev, a).era).toBe(4);
-    expect(squadAt(ev, n1).era).toBe(1);
-    expect(squadPower(squadAt(ev, a))).toBeGreaterThan(2 * squadPower(squadAt(ev, n1)));
-  });
-  it('铸币局的常备佣兵跟着全岛的金币年产走', () => {
-    const b = blank();
-    put(b, a, 'mint');
-    const few = squadAt(evaluate(b, 'gold'), a).count;
-    for (const i of [7, 9, 11, 13]) put(b, i, 'market', 3);
-    expect(squadAt(evaluate(b, 'gold'), a).count).toBeGreaterThan(few);
-  });
-});
-
-describe('一局', () => {
-  it('同一个种子、同一串操作 → 同一局', () => {
-    const play = (): string => {
-      const run = createRun(42, 'swarm', 0);
-      place(run, 0, run.board.hexes.findIndex((h, i) => i > 0 && h.unlocked && h.district === null && h.terrain !== 'mountain'));
-      redraw(run);
-      const b = beginBattle(run)!;
-      runBattle(b);
-      endBattle(run, b);
-      return JSON.stringify(run);
-    };
-    expect(play()).toBe(play());
-  });
-  it('放牌：空的可建格，或者同名叠上去升级（封顶三级）；山岭和别人的建筑上不行', () => {
-    const run = createRun(7, 'forge', 0);
-    const empty = run.board.hexes.findIndex((h, i) => i > 0 && h.unlocked && h.district === null && h.terrain !== 'mountain');
-    const mountain = run.board.hexes.findIndex((h, i) => i > 0 && h.unlocked && h.terrain === 'mountain');
-    const barracks = run.board.hexes.findIndex((h) => h.district === 'barracks');
-    expect(run.hand[0]!.type).toBe('barracks');
-    expect(previewPlace(run, 0, mountain)).toBeNull();
-    expect(place(run, 0, mountain)).toBe(false);
-    expect(place(run, 1, barracks)).toBe(false);
-    expect(previewPlace(run, 0, barracks)!.units).toBeGreaterThan(evalPlayer(run).units);
-    expect(place(run, 0, barracks)).toBe(true);
-    expect(run.board.hexes[barracks]!.level).toBe(2);
-    run.hand = [{ type: 'barracks', loot: false }, { type: 'barracks', loot: false }, { type: 'farm', loot: false }];
-    expect(place(run, 0, barracks)).toBe(true);
-    expect(place(run, 0, barracks)).toBe(false);
-    expect(run.board.hexes[barracks]!.level).toBe(MAX_LEVEL);
-    expect(place(run, 1, empty)).toBe(true);
-  });
-  it('换牌有次数、越换越贵；扩地一段三格、自己挑段；升级、移位、卖牌都按价扣钱', () => {
-    const run = createRun(9, 'gold', 0);
-    run.gold = 500;
-    expect(redrawCost(run)).toBe(TUNE.redrawCost[0]);
+  it('放牌、叠牌升级、合并、移位、转向、花钱升级、扩地、换牌、卖牌', () => {
+    const run = createRun(5, 'egypt');
+    run.gold = 1000;
+    const empty = (): number => run.board.hexes.findIndex((h, i) => i > 0 && h.unlocked && h.card === null && h.terrain !== 'mountain');
+    run.hand = [{ type: 'farm', loot: false }, { type: 'farm', loot: false }, { type: 'pyramid', loot: false }, { type: 'farm', loot: false }];
+    const a = empty();
+    expect(place(run, 0, a)).toBe(true);
+    const b = empty();
+    expect(place(run, 0, b)).toBe(true);
+    // 两座一级农庄并成一座二级，空出一格
+    expect(canMerge(run, a, b)).toBe(true);
+    expect(merge(run, a, b)).toBe(true);
+    expect(run.board.hexes[a]!.card).toBe(null);
+    expect(run.board.hexes[b]!.level).toBe(2);
+    // 金字塔带着朝向放下去，再转一下
+    expect(place(run, 0, a, 4)).toBe(true);
+    expect(run.board.hexes[a]!.rot).toBe(4);
+    expect(rotate(run, a)).toBe(true);
+    expect(run.board.hexes[a]!.rot).toBe(5);
+    expect(rotate(run, b)).toBe(false);
+    // 同名牌叠上去升一级；满级了叠不上去
+    expect(place(run, 0, b)).toBe(true);
+    expect(run.board.hexes[b]!.level).toBe(3);
+    run.hand = [{ type: 'farm', loot: false }];
+    expect(canPlace(run, 0, b)).toBe(false);
+    expect(canPlace(run, 0, 0)).toBe(false);
+    // 移位：头一次免费，第二次收钱
+    const to = empty();
+    const g0 = run.gold;
+    expect(move(run, a, to)).toBe(true);
+    expect(run.gold).toBe(g0);
+    expect(move(run, to, a)).toBe(true);
+    expect(run.gold).toBe(g0 - TUNE.moveCost);
+    expect(upgrade(run, a)).toBe(true);
+    expect(run.gold).toBe(g0 - TUNE.moveCost - TUNE.levelCost[0]!);
+    expect(expand(run, 0)).toBe(true);
+    expect(run.board.hexes.filter((h) => h.unlocked).length).toBe(10);
     expect(redraw(run)).toBe(true);
     expect(run.hand.length).toBe(TUNE.drawPerYear);
     expect(redraw(run)).toBe(true);
-    expect(redrawCost(run)).toBeNull();
     expect(redraw(run)).toBe(false);
-    expect(run.gold).toBe(500 - TUNE.redrawCost[0]! - TUNE.redrawCost[1]!);
-    expect(expandCost(run)).toBe(TUNE.expandCost[0]);
-    expect(expand(run, 2)).toBe(true);
-    expect(ARCS[2]!.every((i) => run.board.hexes[i]!.unlocked)).toBe(true);
-    expect(expand(run, 2)).toBe(false);
-    const b = run.board.hexes.findIndex((h) => h.district === 'barracks');
-    const g = run.gold;
-    expect(upgradeCost(run, b)).toBe(TUNE.levelCost[0]);
-    expect(upgrade(run, b)).toBe(true);
-    expect(run.gold).toBe(g - TUNE.levelCost[0]!);
-    const to = run.board.hexes.findIndex((h, i) => i > 0 && h.unlocked && h.district === null && h.terrain !== 'mountain');
-    expect(move(run, b, to)).toBe(true);
-    expect(run.board.hexes[to]!.level).toBe(2);
-    expect(run.board.hexes[b]!.district).toBeNull();
-    const g2 = run.gold;
-    expect(move(run, to, b)).toBe(true);
-    expect(run.gold).toBe(g2 - TUNE.moveCost);
-    const n = run.hand.length;
     expect(sell(run, 0)).toBe(true);
-    expect(run.hand.length).toBe(n - 1);
+    expect(run.hand.length).toBe(TUNE.drawPerYear - 1);
   });
-  it('科研是花的：把某一格推进一个时代，越往后越贵，大建筑更贵', () => {
-    const run = createRun(11, 'forge', 0);
-    const b = run.board.hexes.findIndex((h) => h.district === 'barracks');
-    expect(modernize(run, b)).toBe(false);
-    run.science = 1000;
-    const c1 = modernizeCost(run, b);
-    expect(c1).toBe(TUNE.eraCost[0]);
-    expect(modernize(run, b)).toBe(true);
-    expect(run.board.hexes[b]!.era).toBe(2);
-    expect(modernizeCost(run, b)).toBeGreaterThan(c1);
-    run.board.hexes[b]!.level = 3;
-    expect(modernizeCost(run, b)).toBe(Math.round(TUNE.eraCost[1]! * (1 + 2 * TUNE.eraCostPerLevel)));
-    for (let i = 0; i < 5; i++) modernize(run, b);
-    expect(run.board.hexes[b]!.era).toBe(5);
-    expect(modernizeCost(run, b)).toBe(Infinity);
-  });
-  it('赢了：对手少一道墙、进战利品、对手长一年；输了：掉一颗心、对手不长', () => {
-    const run = createRun(13, 'forge', 0);
-    const levels = (r: Run): number => r.rivals.reduce((s, x) => s + x.board.hexes.reduce((q, h) => q + h.level, 0), 0);
-    const before = levels(run);
-    let b = beginBattle(run)!;
-    for (const u of b.units) if (u.side === 0) u.hp = 0.001;
+  it('神谕攒够了飞升；打一年：对手也长、发牌、赢了有战利品（头一张是败者的专属牌）', () => {
+    expect([tierOf(0), tierOf(TUNE.tierAt[0]), tierOf(TUNE.tierAt[1])]).toEqual([1, 2, 3]);
+    const run = createRun(9, 'qin');
+    const b = beginBattle(run, false, true)!;
+    for (const u of b.units) if (u.side === 1) u.hp = 0.01;
     runBattle(b);
-    expect(endBattle(run, b).won).toBe(false);
-    expect(run.hearts).toBe(TUNE.hearts - 1);
-    expect(run.phase).toBe('build');
-    expect(run.year).toBe(2);
-    expect(levels(run)).toBe(before);
-    const target = run.target;
-    b = beginBattle(run)!;
-    for (const u of b.units) u.hp = u.side === 1 ? 0.001 : 1e9;
-    runBattle(b);
+    run.oracle = TUNE.tierAt[0] - 2;
     const rep = endBattle(run, b);
     expect(rep.won).toBe(true);
-    expect(run.rivals[target]!.walls).toBe(TUNE.walls - 1);
+    expect(rep.ascended).toBe(2);
+    expect(playerTier(run)).toBe(2);
     expect(run.phase).toBe('loot');
-    expect(run.loot!.length).toBe(3);
-    expect(run.loot![0]!.loot).toBe(true);
-    expect(levels(run)).toBeGreaterThan(before);
-    const n = run.hand.length;
+    expect(run.year).toBe(2);
+    expect(CARD[run.loot![0]!.type].empire).toBe(run.rivals[rep.rival]!.empire);
     expect(takeLoot(run, 0)).toBe(true);
-    expect(run.hand.length).toBe(Math.min(TUNE.handCap, n + 1));
     expect(run.phase).toBe('build');
   });
-  it('打下十二场就统一；输三场就亡国', () => {
-    const win = createRun(17, 'tech', 0);
-    for (let k = 0; k < 40 && win.phase !== 'won'; k++) {
-      const b = beginBattle(win)!;
-      for (const u of b.units) u.hp = u.side === 1 ? 0.001 : 1e9;
-      runBattle(b);
-      endBattle(win, b);
-      if (win.phase === 'loot') takeLoot(win, -1);
-    }
-    expect(win.phase).toBe('won');
-    expect(win.wins).toBe(WINS_NEEDED);
-    expect(win.rivals.every((r) => r.walls === 0)).toBe(true);
-    const lose = createRun(17, 'tech', 0);
+  it('输三场亡国；输的那一年对手不长', () => {
+    const run = createRun(11, 'greece');
     for (let k = 0; k < 3; k++) {
-      const b = beginBattle(lose)!;
-      for (const u of b.units) if (u.side === 0) u.hp = 0.001;
+      const before = JSON.stringify(run.rivals.map((r) => r.board));
+      const b = beginBattle(run, false, true)!;
+      for (const u of b.units) if (u.side === 0) u.hp = 0.01;
       runBattle(b);
-      endBattle(lose, b);
+      expect(endBattle(run, b).won).toBe(false);
+      expect(JSON.stringify(run.rivals.map((r) => r.board))).toBe(before);
     }
-    expect(lose.phase).toBe('lost');
-    expect(setTarget(lose, 0)).toBe(false);
+    expect(run.phase).toBe('lost');
   });
-  it('难度越高对手越强', () => {
-    const power = (tier: number): number => {
-      let p = 0;
-      for (let s = 1; s <= 30; s++) {
-        const run = createRun(s, 'forge', tier);
-        for (let y = 0; y < 5; y++) {
-          const b = beginBattle(run)!;
-          for (const u of b.units) u.hp = u.side === 1 ? 0.001 : 1e9;
-          runBattle(b);
-          endBattle(run, b);
-          if (run.phase === 'loot') takeLoot(run, -1);
-        }
-        p += run.rivals.reduce((q, r) => q + evaluate(r.board, r.doctrine).power, 0);
-      }
-      return p;
-    };
-    expect(power(TIERS.length - 1)).toBeGreaterThan(power(0) * 1.15);
+  it('存档：读得回来；旧版本的存档当作没有', () => {
+    const m = createMeta();
+    m.run = createRun(3, 'aztec');
+    const back = parseMeta(serializeMeta(m))!;
+    expect(back.run).toEqual(m.run);
+    expect(parseMeta('{"v":1,"unlocked":2,"best":{"forge":1,"swarm":-1,"tech":-1,"gold":-1},"runs":3,"wins":1,"run":null}')).toBe(null);
+    expect(parseMeta('not json')).toBe(null);
+    const won = createRun(3, 'aztec');
+    won.phase = 'won';
+    expect(recordRun(m, won)).toBe(true);
+    expect(m.unlocked).toBe(1);
   });
 });
 
 describe('战场', () => {
-  const fight = (a: Squad[], b: Squad[], seed = 5) => createBattle({ ev: army(a), doctrine: 'forge', stat: 1 }, { ev: army(b), doctrine: 'forge', stat: 1 }, seed, { mercs: 1, bribes: 1 });
-  it('同一个种子同一场', () => {
-    const sig = (): string => {
-      const b = runBattle(fight([line(2, 20)], [line(2, 20)]));
-      return `${b.winner}|${b.t.toFixed(3)}|${b.units.map((u) => u.hp.toFixed(2)).join(',')}`;
+  const line = (count: number, o: Partial<Squad> = {}): Squad => ({ kind: 'line', count, hp: 1, dmg: 1, rate: 1, armor: 0, shield: 0, traits: { bronze: 0, sun: 0, bandage: 0, obsidian: 0, thunder: 0 }, opener: 0, from: 1, ...o });
+  const army = (squads: Squad[]) => ({ ...evaluate(blank(), 'qin'), squads, units: 0 });
+  it('同一个种子同一场；换一个种子不一样', () => {
+    const run = (seed: number): string => {
+      const b = createBattle({ ev: army([line(20)]), empire: 'qin', tier: 1, stat: 1 }, { ev: army([line(20)]), empire: 'egypt', tier: 1, stat: 1 }, seed, { autoPlayer: true });
+      runBattle(b);
+      return `${b.t.toFixed(2)}|${b.winner}|${b.units.map((u) => u.hp.toFixed(1)).join(',')}`;
     };
-    expect(sig()).toBe(sig());
+    expect(run(1)).toBe(run(1));
+    expect(run(1)).not.toBe(run(2));
   });
-  it('人数一样，高时代的赢；一个聚变兵顶好几个石器兵，但顶不了十个', () => {
-    let wins = 0;
-    for (let s = 1; s <= 10; s++) if (runBattle(fight([line(3, 15)], [line(2, 15)], s)).winner === 0) wins++;
-    expect(wins).toBe(10);
-    let few = 0, many = 0;
-    for (let s = 1; s <= 10; s++) {
-      if (runBattle(fight([line(5, 10)], [line(1, 30)], s)).winner === 0) few++;
-      if (runBattle(fight([line(5, 10)], [line(1, 100)], s)).winner === 0) many++;
+  it('绷带：倒下的兵 1 秒后爬起来，只一次', () => {
+    const t = { bronze: 0, sun: 0, bandage: 0.5, obsidian: 0, thunder: 0 };
+    const b = createBattle({ ev: army([line(10, { traits: t })]), empire: 'egypt', tier: 1, stat: 1 }, { ev: army([line(14)]), empire: 'qin', tier: 1, stat: 1 }, 5, { record: true });
+    const revived = new Map<number, number>();
+    while (!b.over) {
+      stepBattle(b);
+      for (const e of b.events) if (e.k === 'revive') revived.set(e.id, (revived.get(e.id) ?? 0) + 1);
+      b.events.length = 0;
     }
-    expect(few).toBeGreaterThanOrEqual(9);
-    expect(many).toBe(0);
+    expect(revived.size).toBeGreaterThan(0);
+    for (const n of revived.values()) expect(n).toBe(1);
   });
-  it('势均力敌的一仗打得够久', () => {
-    const t: number[] = [];
-    for (let s = 1; s <= 10; s++) t.push(runBattle(fight([line(2, 40)], [line(2, 40)], s)).t);
-    t.sort((x, y) => x - y);
-    expect(t[5]).toBeGreaterThan(12);
-    expect(t[5]).toBeLessThan(TUNE.battleTimeout);
+  it('没有绷带、历法石、祭坛的时候，仗打到一半不会多出兵来（没有"等自己人倒下再触发"的东西）', () => {
+    for (const p of [PRESETS[0]!, PRESETS[3]!, PRESETS[4]!]) {
+      const ev = evaluate(p.board, p.empire);
+      const b = createBattle({ ev, empire: p.empire, tier: 1, stat: 1 }, { ev: army([line(60)]), empire: 'qin', tier: 1, stat: 1 }, 2, { autoPlayer: true });
+      const n0 = b.units.length;
+      runBattle(b);
+      expect(b.units.length).toBe(n0);
+    }
   });
-  it('统帅技攒满了才能放，放出去伤一片', () => {
-    const b = fight([line(1, 10)], [line(1, 30)]);
-    expect(strike(b, 0, 25, 0)).toBe(false);
-    b.sides[0].strike = 100;
-    const before = b.units.filter((u) => u.side === 1).reduce((s, u) => s + u.hp, 0);
-    expect(strike(b, 0, 25, 0)).toBe(true);
-    expect(b.units.filter((u) => u.side === 1 && u.alive).reduce((s, u) => s + u.hp, 0)).toBeLessThan(before);
-    expect(b.sides[0].strike).toBe(0);
-  });
-  it('佣兵、收买每场有次数；收买的人数有上限，巨像不吃这套', () => {
-    const titan: Squad = { kind: 'titan', era: 1, count: 2, hp: 9, dmg: 3, rate: 1, split: false, from: 1 };
-    const b = fight([line(1, 10)], [line(1, 40), titan]);
-    const mine = (): number => b.units.filter((u) => u.alive && u.side === 0).length;
-    expect(hireMercs(b, 0, 5)).toBe(true);
-    expect(mine()).toBe(15);
-    expect(hireMercs(b, 0, 5)).toBe(false);
-    for (let i = 0; i < 40; i++) stepBattle(b);
-    const n = bribe(b, 0);
-    expect(n).toBeGreaterThan(0);
-    expect(n).toBeLessThanOrEqual(Math.ceil(42 * TUNE.bribeShare) + 1);
-    expect(b.units.filter((u) => u.kind === 'titan').every((u) => u.side === 1)).toBe(true);
-    expect(bribe(b, 0)).toBe(0);
-  });
-  it('一局里花钱叫佣兵、收买：按价扣钱，钱不够不行', () => {
-    const run = createRun(21, 'forge', 0);
-    run.gold = 5;
-    const b = beginBattle(run)!;
-    expect(buyMercs(run, b)).toBe(false);
-    run.gold = 1000;
-    expect(buyMercs(run, b)).toBe(true);
-    expect(buyMercs(run, b)).toBe(false);
-    for (let i = 0; i < 60; i++) stepBattle(b);
-    expect(buyBribe(run, b)).toBeGreaterThan(0);
-    expect(run.spent).toBe(1000 - run.gold);
-    expect(run.spent).toBeGreaterThan(0);
-  });
-});
-
-describe('局外', () => {
-  it('赢了当前最高档解锁下一档；存档读得回来，坏的读成 null', () => {
-    const meta = createMeta();
-    const run = createRun(1, 'forge', 0);
-    run.phase = 'lost';
-    expect(recordRun(meta, run)).toBe(false);
-    run.phase = 'won';
-    expect(recordRun(meta, run)).toBe(true);
-    expect(meta.unlocked).toBe(1);
-    expect(meta.best.forge).toBe(0);
-    expect(recordRun(meta, run)).toBe(false);
-    meta.run = createRun(5, 'gold', 1);
-    const back = parseMeta(serializeMeta(meta))!;
-    expect(back.unlocked).toBe(1);
-    expect(back.run!.doctrine).toBe('gold');
-    expect(parseMeta('{"v":2}')).toBeNull();
-    expect(parseMeta('garbage')).toBeNull();
-    expect(parseMeta(null)).toBeNull();
+  it('高一阶的 12 个兵打得过凡人的 15 个，打不过 30 个', () => {
+    const fight = (n: number): number => {
+      let w = 0;
+      for (let s = 0; s < 20; s++) {
+        const b = createBattle({ ev: army([line(12)]), empire: 'qin', tier: 2, stat: 1 }, { ev: army([line(n)]), empire: 'qin', tier: 1, stat: 1 }, 100 + s, {});
+        b.auto = [false, false];
+        runBattle(b);
+        if (b.winner === 0) w++;
+      }
+      return w;
+    };
+    expect(fight(15)).toBeGreaterThan(12);
+    expect(fight(30)).toBe(0);
   });
 });

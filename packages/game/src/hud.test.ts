@@ -11,8 +11,8 @@ function host(run: Run | null, screen: Screen, over: Partial<HudHost> = {}): Hud
   return {
     screen, help: false, meta: createMeta(), run, battle: null, report: null,
     ev: run !== null ? evalPlayer(run) : null, rivalEv: run !== null ? run.rivals.map((_, i) => evalRival(run, i)) : [],
-    selectedCard: 0, selectedHex: -1, hoverHex: -1, moving: -1, scouting: false, preview: null, toast: null,
-    cells: { share: cell(0.5), strike: cell(0), foeStrike: cell(0) }, titleDoctrine: 'forge', titleTier: 0, speed: 1, alive: [0, 0], battleSeconds: 0,
+    selectedCard: 0, selectedHex: -1, hoverHex: -1, dragging: -1, scouting: false, preview: null, chips: [], ritual: null, toast: null,
+    cells: { share: cell(0.5), miracle: cell(0), foeMiracle: cell(0) }, titleEmpire: 'egypt', titleDiff: 0, speed: 1, alive: [0, 0], battleSeconds: 0,
     hasIcon: () => false, act: () => undefined, ...over,
   };
 }
@@ -24,32 +24,47 @@ function ids(n: UiNode, out: string[] = []): string[] {
 }
 
 describe('界面树', () => {
-  it('标题：四个主义、五档难度（没解锁的是灰的）、开始', () => {
+  it('标题：四个帝国、四档难度、开始；有存档才有"继续"', () => {
     const got = ids(buildHud(host(null, 'title')));
-    for (const id of ['doc-forge', 'doc-swarm', 'doc-tech', 'doc-gold', 'tier-0', 'tier-4', 'btn-start']) expect(got).toContain(id);
+    for (const id of ['emp-egypt', 'emp-aztec', 'emp-qin', 'emp-greece', 'diff-0', 'diff-3', 'btn-start']) expect(got).toContain(id);
     expect(got).not.toContain('btn-continue');
     const m = createMeta();
-    m.run = createRun(1, 'gold', 0);
+    m.run = createRun(1, 'qin', 0);
     expect(ids(buildHud(host(null, 'title', { meta: m })))).toContain('btn-continue');
   });
-  it('建造：账、三个对手、手牌、开战；选中一格出升级 / 推进时代 / 移位；没开的地出扩地', () => {
-    const run = createRun(3, 'swarm', 0);
+  it('建造：账、三个对手、手牌、开战；选中建筑出升级，有朝向的出转向；没开的地出扩地', () => {
+    const run = createRun(3, 'egypt', 0);
     let got = ids(buildHud(host(run, 'build')));
-    for (const id of ['ledger', 'rivals', 'rival-0', 'rival-2', 'card-0', 'card-3', 'btn-redraw', 'btn-sell', 'btn-battle', `scout-${run.target}`]) expect(got).toContain(id);
-    const b = run.board.hexes.findIndex((h) => h.district === 'barracks');
+    for (const id of ['ledger', 'oracle', 'chain', 'rivals', 'rival-0', 'rival-2', 'card-0', 'card-3', 'btn-redraw', 'btn-sell', 'btn-battle', `scout-${run.target}`]) expect(got).toContain(id);
+    const b = run.board.hexes.findIndex((h) => h.card === 'barracks');
     got = ids(buildHud(host(run, 'build', { selectedHex: b })));
-    for (const id of ['hexpanel', 'btn-upgrade', 'btn-modernize', 'btn-move']) expect(got).toContain(id);
+    for (const id of ['hexpanel', 'hex-name', 'btn-upgrade']) expect(got).toContain(id);
+    expect(got).not.toContain('btn-rotate');
+    const e = run.board.hexes.findIndex((h, i) => i > 0 && h.unlocked && h.card === null && h.terrain !== 'mountain');
+    run.board.hexes[e]!.card = 'pyramid';
+    run.board.hexes[e]!.level = 1;
+    expect(ids(buildHud(host(run, 'build', { selectedHex: e })))).toContain('btn-rotate');
     got = ids(buildHud(host(run, 'build', { selectedHex: run.board.hexes.findIndex((h) => !h.unlocked) })));
     expect(got).toContain('btn-expand');
-    got = ids(buildHud(host(run, 'build', { preview: { hex: 1, x: 100, y: 100, dPower: 4, dGold: 0, dSci: 0, dUnits: 4, triangle: '营田学三角', upgrade: false } })));
-    expect(got).toContain('preview');
-    expect(got).toContain('preview-triangle');
   });
-  it('开战、战报、战利品、结局、帮助', () => {
-    const run = createRun(5, 'tech', 0);
+  it('试放的预览、头顶的小牌子（⚡ 几次、能叠上去升级）', () => {
+    const run = createRun(3, 'egypt', 0);
+    const got = ids(buildHud(host(run, 'build', {
+      preview: { hex: 1, x: 100, y: 100, dPower: 4, dGold: 0, dOracle: 0, dUnits: 4, dActs: 2, upgrade: false, oriented: true, traits: ['sun'] },
+      chips: [{ hex: 2, x: 200, y: 200, acts: 2, changed: true, traits: ['bronze', 'thunder'], stack: false }, { hex: 3, x: 300, y: 200, acts: 0, changed: false, traits: [], stack: true }, { hex: 4, x: 0, y: 0, acts: 0, changed: false, traits: [], stack: false }],
+    })));
+    for (const id of ['preview', 'preview-acts', 'acts-2', 'stack-3']) expect(got).toContain(id);
+    expect(got).not.toContain('acts-3');
+    expect(got).not.toContain('acts-4');
+  });
+  it('仪式、开战、战报、战利品、结局、帮助', () => {
+    const run = createRun(5, 'greece', 0);
+    let got = ids(buildHud(host(run, 'ritual', { ritual: { total: 5, shown: 2, waves: 3 } })));
+    expect(got).toContain('ritual-count');
+    expect(got).not.toContain('hand');
     const b = beginBattle(run, false)!;
-    let got = ids(buildHud(host(run, 'battle', { battle: b })));
-    for (const id of ['tug', 'btn-strike', 'btn-merc', 'btn-bribe', 'btn-speed']) expect(got).toContain(id);
+    got = ids(buildHud(host(run, 'battle', { battle: b })));
+    for (const id of ['tug', 'btn-miracle', 'btn-speed']) expect(got).toContain(id);
     for (const u of b.units) u.hp = u.side === 1 ? 0.001 : 1e9;
     runBattle(b);
     const report = endBattle(run, b);
@@ -59,7 +74,8 @@ describe('界面树', () => {
     got = ids(buildHud(host(run, 'loot')));
     for (const id of ['loot', 'loot-0', 'loot-2', 'btn-cash']) expect(got).toContain(id);
     run.phase = 'won';
-    expect(ids(buildHud(host(run, 'end')))).toContain('btn-again');
-    expect(ids(buildHud(host(run, 'build', { help: true })))).toContain('help');
+    got = ids(buildHud(host(run, 'end')));
+    for (const id of ['end', 'end-title', 'btn-again']) expect(got).toContain(id);
+    expect(ids(buildHud(host(run, 'build', { help: true })))).toContain('btn-close');
   });
 });

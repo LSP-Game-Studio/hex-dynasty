@@ -14,6 +14,7 @@
     "check": "pnpm typecheck && pnpm test",
     "sim": "tsx tools/sim/src/cli.ts",
     "qa": "node apps/web/qa/play.mjs",
+    "qa:run": "node apps/web/qa/natural.mjs",
     "qa:samples": "node apps/web/qa/samples.mjs",
     "assets:audio": "node tools/assets/make-audio.mjs",
     "assets:images": "node tools/assets/make-images.mjs",

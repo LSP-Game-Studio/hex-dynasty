@@ -110,3 +110,35 @@ export async function start({ width = 1600, height = 900, headed = false } = {})
   };
   return q;
 }
+
+/** 岛上 19 格的轴坐标和邻接（和内核 board.ts 的排法一样：0 王城，1–6 内圈，7–18 外圈） */
+export const HEX_QR = (() => {
+  const dirs = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]];
+  const out = [[0, 0]];
+  for (let ring = 1; ring <= 2; ring++) {
+    let q = 0, r = -ring;
+    for (let side = 0; side < 6; side++) for (let step = 0; step < ring; step++) { out.push([q, r]); q += dirs[side][0]; r += dirs[side][1]; }
+  }
+  return out;
+})();
+export const hexDist = (a, b) => {
+  const dq = HEX_QR[b][0] - HEX_QR[a][0], dr = HEX_QR[b][1] - HEX_QR[a][1];
+  return Math.max(Math.abs(dq), Math.abs(dr), Math.abs(-dq - dr));
+};
+export const neighbors = (i) => HEX_QR.map((_, j) => j).filter((j) => hexDist(i, j) === 1);
+
+/** 按住一格拖到另一格（真的鼠标） */
+export async function dragHex(q, from, to, hold = 0) {
+  const a = await q.page.evaluate((k) => window.__game.hexScreen(k), from);
+  const b = await q.page.evaluate((k) => window.__game.hexScreen(k), to);
+  await q.page.mouse.move(a.x, a.y);
+  await sleep(60);
+  await q.page.mouse.down();
+  await q.page.mouse.move((a.x + b.x) / 2, (a.y + b.y) / 2, { steps: 6 });
+  await q.page.mouse.move(b.x, b.y, { steps: 6 });
+  await sleep(120 + hold);
+  return async () => {
+    await q.page.mouse.up();
+    await sleep(250);
+  };
+}

@@ -1,20 +1,21 @@
-// 一局：建造 → 选对手 → 开战 → 结算（两边都长一年）→ 战利品 → 建造……三个对手各打下四次就统一了；输三场就亡国。
+// 一局：建造 → 选对手 → 开战（先是战前的连锁，再是战场）→ 结算（两边都长一年）→ 战利品 → 建造……
+// 三个对手各打下四次就统一了；输三场就亡国。
 // 整个 Run 是纯数据（JSON 存得下），所有改动都走这里的函数；同一个种子、同一串操作 → 同一局。
-import { DISTRICT, DOCTRINE, DOCTRINES, MAX_LEVEL, RIVAL, TIERS, TUNE } from './content';
-import type { District, Doctrine } from './content';
+import { CARD, DIFFICULTY, EMPIRE, EMPIRES, EMPIRE_CARDS, MAX_LEVEL, TUNE } from './content';
+import type { CardType, Empire } from './content';
 import { ARCS, HEX_COUNT, buildable, generateBoard } from './board';
 import type { Board } from './board';
-import { eraCost, evaluate } from './rules';
+import { evaluate, tierOf } from './rules';
 import type { Eval } from './rules';
-import { bribe, createBattle, hireMercs } from './battle';
+import { createBattle } from './battle';
 import type { Battle } from './battle';
-import { drawCard, growRival, rivalStartCards } from './ai';
+import { applyPlace, drawCard, growRival, rivalTier, rotChoices } from './ai';
 import type { Rival } from './ai';
 import { createRng, rngInt } from './rng';
 import type { Rng } from './rng';
 
 export interface Card {
-  type: District;
+  type: CardType;
   /** 从败者手里缴获的 */
   loot: boolean;
 }
@@ -23,24 +24,30 @@ export interface Report {
   rival: number;
   conquered: boolean;
   gold: number;
-  sci: number;
+  oracle: number;
+  /** 商栈的击杀进账（已含在 gold 里） */
+  bounty: number;
   seconds: number;
   lowShare: number;
+  /** 这一年飞升到了第几阶（0 = 没有） */
+  ascended: number;
 }
 export interface Run {
-  v: 1;
+  v: 2;
   seed: number;
   /** 随机数状态 */
   s: number;
-  doctrine: Doctrine;
-  tier: number;
+  empire: Empire;
+  /** 难度档 */
+  diff: number;
   /** 第几年（每打一场过一年） */
   year: number;
   wins: number;
   losses: number;
   hearts: number;
   gold: number;
-  science: number;
+  /** 攒下的神谕：到了数全国飞升一阶 */
+  oracle: number;
   board: Board;
   hand: Card[];
   redraws: number;
@@ -52,8 +59,6 @@ export interface Run {
   phase: 'build' | 'battle' | 'loot' | 'won' | 'lost';
   loot: Card[] | null;
   last: Report | null;
-  /** 这一场花在佣兵 / 收买上的钱（结算里列出来） */
-  spent: number;
 }
 
 export const WINS_NEEDED = 3 * TUNE.walls;
@@ -66,35 +71,43 @@ function rngOf(run: Run): Rng {
 function keep(run: Run, r: Rng): void {
   run.s = r.s;
 }
+const clampDiff = (d: number): number => Math.max(0, Math.min(DIFFICULTY.length - 1, Math.floor(d)));
 
-export function createRun(seed: number, doctrine: Doctrine, tier = 0): Run {
+export function createRun(seed: number, empire: Empire, diff = 0): Run {
   const r = createRng(seed);
-  const board = generateBoard(r, doctrine);
-  const t = TIERS[Math.max(0, Math.min(TIERS.length - 1, tier))]!;
-  const rivals: Rival[] = DOCTRINES.filter((d) => d !== doctrine).map((d) => {
-    const rv: Rival = { doctrine: d, board: generateBoard(r, d), science: 0, walls: TUNE.walls, bank: 0 };
-    growRival(rv, t, rivalStartCards(d) + t.cards, r, LAST_YEAR);
+  const board = generateBoard(r);
+  const d = DIFFICULTY[clampDiff(diff)]!;
+  const rivals: Rival[] = EMPIRES.filter((e) => e !== empire).map((e) => {
+    const rv: Rival = { empire: e, board: generateBoard(r), oracle: 0, walls: TUNE.walls, bank: 0 };
+    growRival(rv, d, d.head, r, LAST_YEAR);
+    rv.oracle = 0;
     return rv;
   });
-  const def = DOCTRINE[doctrine];
+  const def = EMPIRE[empire];
   const run: Run = {
-    v: 1, seed, s: r.s, doctrine, tier: Math.max(0, Math.min(TIERS.length - 1, tier)), year: 1, wins: 0, losses: 0, hearts: TUNE.hearts,
-    gold: def.startGold, science: 0, board,
-    hand: [{ type: 'barracks', loot: false }, { type: def.core, loot: false }, { type: def.exclusive, loot: false }, { type: drawCard(r, doctrine), loot: false }],
-    redraws: 0, moved: false, expands: 0, rivals, target: 0, phase: 'build', loot: null, last: null, spent: 0,
+    v: 2, seed, s: r.s, empire, diff: clampDiff(diff), year: 1, wins: 0, losses: 0, hearts: TUNE.hearts,
+    gold: 30, oracle: 0, board,
+    hand: [{ type: def.start, loot: false }, { type: def.hand[0], loot: false }, { type: def.hand[1], loot: false }, { type: drawCard(r, empire), loot: false }],
+    redraws: 0, moved: false, expands: 0, rivals, target: 0, phase: 'build', loot: null, last: null,
   };
-  if (doctrine === 'tech') board.hexes[0]!.era = 2;
   run.s = r.s;
   run.target = weakestRival(run);
   return run;
 }
 
+export function playerTier(run: Run): number {
+  return tierOf(run.oracle);
+}
 export function evalPlayer(run: Run): Eval {
-  return evaluate(run.board, run.doctrine);
+  return evaluate(run.board, run.empire, playerTier(run));
 }
 export function evalRival(run: Run, i: number): Eval {
   const rv = run.rivals[i]!;
-  return evaluate(rv.board, rv.doctrine);
+  return evaluate(rv.board, rv.empire, rivalTier(rv));
+}
+/** 对手的战力（含难度给它的血量、伤害倍数） */
+export function rivalPower(run: Run, i: number): number {
+  return evalRival(run, i).power * DIFFICULTY[run.diff]!.stat;
 }
 export function rivalAlive(run: Run, i: number): boolean {
   return run.rivals[i]!.walls > 0;
@@ -103,7 +116,7 @@ export function weakestRival(run: Run): number {
   let best = -1, bp = Infinity;
   run.rivals.forEach((rv, i) => {
     if (rv.walls <= 0) return;
-    const p = evaluate(rv.board, rv.doctrine).power;
+    const p = rivalPower(run, i);
     if (p < bp) { bp = p; best = i; }
   });
   return best;
@@ -118,24 +131,37 @@ export function canPlace(run: Run, handIdx: number, hex: number): boolean {
   const c = run.hand[handIdx];
   const h = run.board.hexes[hex];
   if (run.phase !== 'build' || c === undefined || h === undefined || hex === 0 || !h.unlocked) return false;
-  return h.district === null ? buildable(h) : h.district === c.type && h.level < MAX_LEVEL;
+  return h.card === null ? buildable(h) : h.card === c.type && h.level < MAX_LEVEL;
 }
-export function place(run: Run, handIdx: number, hex: number): boolean {
+/** 把手里的一张牌放到 hex 上（空地 = 新建，朝向 rot；同名建筑 = 叠上去升一级） */
+export function place(run: Run, handIdx: number, hex: number, rot = 0): boolean {
   if (!canPlace(run, handIdx, hex)) return false;
-  const h = run.board.hexes[hex]!;
   const c = run.hand.splice(handIdx, 1)[0]!;
-  if (h.district === null) { h.district = c.type; h.level = 1; h.era = 1; } else h.level++;
+  applyPlace(run.board, c.type, hex, rot);
   return true;
 }
 /** 试放一下：放完之后这座岛是什么样（不改 run） */
-export function previewPlace(run: Run, handIdx: number, hex: number): Eval | null {
+export function previewPlace(run: Run, handIdx: number, hex: number, rot = 0): Eval | null {
   if (!canPlace(run, handIdx, hex)) return null;
-  const h = run.board.hexes[hex]!;
-  const od = h.district, ol = h.level, oe = h.era;
-  if (od === null) { h.district = run.hand[handIdx]!.type; h.level = 1; h.era = 1; } else h.level++;
-  const ev = evaluate(run.board, run.doctrine);
-  h.district = od; h.level = ol; h.era = oe;
+  const undo = applyPlace(run.board, run.hand[handIdx]!.type, hex, rot);
+  const ev = evaluate(run.board, run.empire, playerTier(run));
+  undo();
   return ev;
+}
+/** 试放时各个朝向里战力最高的那个（新手不用自己转） */
+export function bestRotFor(run: Run, handIdx: number, hex: number): number {
+  if (!canPlace(run, handIdx, hex)) return 0;
+  const h = run.board.hexes[hex]!;
+  if (h.card !== null) return h.rot;
+  const undo = applyPlace(run.board, run.hand[handIdx]!.type, hex, 0);
+  let best = 0, bv = -Infinity;
+  for (const r of rotChoices(run.board, hex)) {
+    h.rot = r;
+    const v = evaluate(run.board, run.empire, playerTier(run)).power;
+    if (v > bv) { bv = v; best = r; }
+  }
+  undo();
+  return best;
 }
 
 export function redrawCost(run: Run): number | null {
@@ -149,7 +175,7 @@ export function redraw(run: Run): boolean {
   run.redraws++;
   const r = rngOf(run);
   run.hand = [];
-  for (let i = 0; i < TUNE.drawPerYear; i++) run.hand.push({ type: drawCard(r, run.doctrine), loot: false });
+  for (let i = 0; i < TUNE.drawPerYear; i++) run.hand.push({ type: drawCard(r, run.empire), loot: false });
   keep(run, r);
   return true;
 }
@@ -171,23 +197,53 @@ export function expand(run: Run, arc: number): boolean {
 export function moveCost(run: Run): number {
   return run.moved ? TUNE.moveCost : 0;
 }
+export function canMove(run: Run, from: number, to: number): boolean {
+  const a = run.board.hexes[from], b = run.board.hexes[to];
+  if (run.phase !== 'build' || a === undefined || b === undefined || from === 0 || to === 0 || from === to) return false;
+  return a.card !== null && a.unlocked && b.unlocked && b.card === null && buildable(b) && run.gold >= moveCost(run);
+}
 /** 把一座建筑搬到一块空地上（每年头一次免费） */
 export function move(run: Run, from: number, to: number): boolean {
-  const a = run.board.hexes[from], b = run.board.hexes[to];
-  if (run.phase !== 'build' || a === undefined || b === undefined || from === 0 || to === 0) return false;
-  if (a.district === null || !a.unlocked || !b.unlocked || b.district !== null || !buildable(b)) return false;
-  const c = moveCost(run);
-  if (run.gold < c) return false;
-  run.gold -= c;
+  if (!canMove(run, from, to)) return false;
+  const a = run.board.hexes[from]!, b = run.board.hexes[to]!;
+  run.gold -= moveCost(run);
   run.moved = true;
-  b.district = a.district; b.level = a.level; b.era = a.era;
-  a.district = null; a.level = 0; a.era = 1;
+  b.card = a.card; b.level = a.level; b.rot = a.rot;
+  a.card = null; a.level = 0; a.rot = 0;
+  return true;
+}
+/** 两座同名、同级、没满级的建筑能并成一座 */
+export function canMerge(run: Run, from: number, to: number): boolean {
+  const a = run.board.hexes[from], b = run.board.hexes[to];
+  if (run.phase !== 'build' || a === undefined || b === undefined || from === 0 || to === 0 || from === to) return false;
+  return a.unlocked && b.unlocked && a.card !== null && a.card === b.card && a.level === b.level && a.level < MAX_LEVEL;
+}
+/** 把 from 拖到 to 上并成一座高一级的（不花钱，from 那一格空出来） */
+export function merge(run: Run, from: number, to: number): boolean {
+  if (!canMerge(run, from, to)) return false;
+  const a = run.board.hexes[from]!, b = run.board.hexes[to]!;
+  b.level++;
+  a.card = null; a.level = 0; a.rot = 0;
+  return true;
+}
+/** 转一下朝向：rot 不给就转到下一个 */
+export function rotate(run: Run, hex: number, rot?: number): boolean {
+  const h = run.board.hexes[hex];
+  if (run.phase !== 'build' || h === undefined || !h.unlocked || h.card === null || CARD[h.card].orient === 'none') return false;
+  const ch = rotChoices(run.board, hex);
+  if (rot !== undefined) {
+    if (!ch.includes(rot)) return false;
+    h.rot = rot;
+    return true;
+  }
+  const at = ch.indexOf(h.rot);
+  h.rot = ch[(at + 1) % ch.length]!;
   return true;
 }
 
 export function upgradeCost(run: Run, hex: number): number {
   const h = run.board.hexes[hex];
-  if (h === undefined || hex === 0 || !h.unlocked || h.district === null || h.level >= MAX_LEVEL) return Infinity;
+  if (h === undefined || hex === 0 || !h.unlocked || h.card === null || h.level >= MAX_LEVEL) return Infinity;
   return TUNE.levelCost[h.level - 1]!;
 }
 /** 花金币把这座建筑升一级 */
@@ -206,18 +262,6 @@ export function sell(run: Run, handIdx: number): boolean {
   return true;
 }
 
-export function modernizeCost(run: Run, hex: number): number {
-  return eraCost(run.board, run.doctrine, hex);
-}
-/** 花科研把这一格推进到下一个时代 */
-export function modernize(run: Run, hex: number): boolean {
-  const c = modernizeCost(run, hex);
-  if (run.phase !== 'build' || c > run.science) return false;
-  run.science -= c;
-  run.board.hexes[hex]!.era++;
-  return true;
-}
-
 export function setTarget(run: Run, i: number): boolean {
   if (run.phase !== 'build' || run.rivals[i] === undefined || run.rivals[i]!.walls <= 0) return false;
   run.target = i;
@@ -226,48 +270,14 @@ export function setTarget(run: Run, i: number): boolean {
 
 // ───────────────────────── 开战 ─────────────────────────
 
-export function mercCharges(run: Run, ev: Eval): number {
-  return 1 + ev.mercExtra;
-}
-export function bribeCharges(run: Run): number {
-  return 1;
-}
-export function mercPrice(run: Run): number {
-  return Math.round((TUNE.mercBase + TUNE.mercPerYear * run.year) * (run.doctrine === 'gold' ? TUNE.goldDiscount : 1));
-}
-export function bribePrice(run: Run): number {
-  return Math.round((TUNE.bribeBase + TUNE.bribePerYear * run.year) * (run.doctrine === 'gold' ? TUNE.goldDiscount : 1));
-}
-export function mercCount(run: Run): number {
-  return Math.round(TUNE.mercCount + TUNE.mercCountPerYear * run.year);
-}
-
 export function beginBattle(run: Run, record = false, autoPlayer = false): Battle | null {
   if (run.phase !== 'build' || !rivalAlive(run, run.target)) return null;
   const r = rngOf(run);
   const seed = rngInt(r, 0x7fffffff);
   keep(run, r);
   const rv = run.rivals[run.target]!;
-  const pe = evalPlayer(run), re = evaluate(rv.board, rv.doctrine);
   run.phase = 'battle';
-  run.spent = 0;
-  return createBattle({ ev: pe, doctrine: run.doctrine, stat: 1 }, { ev: re, doctrine: rv.doctrine, stat: TIERS[run.tier]!.stat }, seed, {
-    record, autoPlayer, mercs: mercCharges(run, pe), bribes: bribeCharges(run),
-  });
-}
-export function buyMercs(run: Run, b: Battle): boolean {
-  const p = mercPrice(run);
-  if (run.phase !== 'battle' || run.gold < p || !hireMercs(b, 0, mercCount(run))) return false;
-  run.gold -= p;
-  run.spent += p;
-  return true;
-}
-export function buyBribe(run: Run, b: Battle): number {
-  const p = bribePrice(run);
-  if (run.phase !== 'battle' || run.gold < p) return 0;
-  const n = bribe(b, 0);
-  if (n > 0) { run.gold -= p; run.spent += p; }
-  return n;
+  return createBattle({ ev: evalPlayer(run), empire: run.empire, tier: playerTier(run), stat: 1 }, { ev: evalRival(run, run.target), empire: rv.empire, tier: rivalTier(rv), stat: DIFFICULTY[run.diff]!.stat }, seed, { record, autoPlayer });
 }
 
 /** 一场打完：算账、两边都过一年、发牌。赢了进战利品，打下第十二场就统一了 */
@@ -275,21 +285,24 @@ export function endBattle(run: Run, b: Battle): Report {
   const won = b.winner === 0;
   const rv = run.rivals[run.target]!;
   const pe = evalPlayer(run);
-  let gold = pe.gold, sci = pe.sci, conquered = false;
+  const bounty = Math.round(b.sides[0].bounty);
+  let gold = pe.gold + bounty, oracle = pe.oracle, conquered = false;
   if (won) {
     run.wins++;
     rv.walls--;
     gold += TUNE.winGold + TUNE.winGoldPerYear * run.year;
-    sci += TUNE.winSci;
-    if (rv.walls <= 0) { conquered = true; gold += TUNE.conquerGold; sci += TUNE.conquerSci; }
+    oracle += TUNE.winOracle;
+    if (rv.walls <= 0) { conquered = true; gold += TUNE.conquerGold; oracle += TUNE.conquerOracle; }
   } else {
     run.losses++;
     run.hearts--;
     gold += TUNE.loseGold + TUNE.loseGoldPerYear * run.year;
   }
+  const before = playerTier(run);
   run.gold += gold;
-  run.science += sci;
-  const rep: Report = { won, rival: run.target, conquered, gold, sci, seconds: b.t, lowShare: b.lowShare };
+  run.oracle += oracle;
+  const after = playerTier(run);
+  const rep: Report = { won, rival: run.target, conquered, gold, oracle, bounty, seconds: b.t, lowShare: b.lowShare, ascended: after > before ? after : 0 };
   run.last = rep;
   if (run.hearts <= 0) { run.phase = 'lost'; return rep; }
   if (run.wins >= WINS_NEEDED) { run.phase = 'won'; return rep; }
@@ -298,15 +311,16 @@ export function endBattle(run: Run, b: Battle): Report {
   run.redraws = 0;
   run.moved = false;
   const r = rngOf(run);
-  const tier = TIERS[run.tier]!;
-  const pace = TUNE.rivalPace[Math.min(TUNE.rivalPace.length, run.year) - 1]!;
+  const d = DIFFICULTY[run.diff]!;
+  const pace = d.pace[Math.min(d.pace.length, run.year) - 1]!;
   // 打输的这一年对手原地庆功、不长：输一场换来一年的喘息
-  if (won) for (const x of run.rivals) if (x.walls > 0) growRival(x, tier, RIVAL[x.doctrine].perYear * pace + tier.cards + (won && x === rv ? TUNE.rivalRally : 0), r, yearsLeft(run));
-  for (let i = 0; i < TUNE.drawPerYear && run.hand.length < TUNE.handCap; i++) run.hand.push({ type: drawCard(r, run.doctrine), loot: false });
+  if (won) for (const x of run.rivals) if (x.walls > 0) growRival(x, d, d.perYear * pace + (x === rv ? TUNE.rivalRally : 0), r, yearsLeft(run));
+  for (let i = 0; i < TUNE.drawPerYear && run.hand.length < TUNE.handCap; i++) run.hand.push({ type: drawCard(r, run.empire), loot: false });
   if (won) {
-    // 三选一：败者的专属建筑 + 两张普通牌
-    const a = drawCard(r, run.doctrine), c = drawCard(r, run.doctrine);
-    run.loot = [{ type: DOCTRINE[rv.doctrine].exclusive, loot: true }, { type: a, loot: false }, { type: c === a ? 'barracks' : c, loot: false }];
+    // 三选一：败者的一张专属牌 + 两张普通牌
+    const ex = EMPIRE_CARDS[rv.empire];
+    const a = drawCard(r, run.empire), c = drawCard(r, run.empire);
+    run.loot = [{ type: ex[rngInt(r, ex.length)]!, loot: true }, { type: a, loot: false }, { type: c === a ? 'barracks' : c, loot: false }];
     run.phase = 'loot';
   } else run.phase = 'build';
   keep(run, r);
@@ -331,10 +345,7 @@ export function emptyHexes(board: Board): number {
   let n = 0;
   for (let i = 1; i < HEX_COUNT; i++) {
     const h = board.hexes[i]!;
-    if (h.unlocked && h.district === null && buildable(h)) n++;
+    if (h.unlocked && h.card === null && buildable(h)) n++;
   }
   return n;
-}
-export function districtName(d: District): string {
-  return DISTRICT[d].name;
 }

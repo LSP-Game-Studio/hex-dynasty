@@ -1,14 +1,17 @@
-// 整套流程的自检：起 Vite、无头 Chrome 打开游戏，照着真人的操作走（鼠标点界面上的按钮和岛上的格子、键盘按快捷键）：
-//   A 标题：换主义、开始
-//   B 建造：指着空地看预览 → 点下去放牌 → 用三张牌凑一个三角 → 选中建筑升级、推进时代、移位 → 换牌、卖牌、扩地 → 换对手、侦察
-//   C 开战：点战场放统帅技、叫佣兵、收买、倍速；输一场（掉一颗心、对手不长）；赢一场（拆一道墙、战利品三选一）
-//   D 存档：建造阶段刷新页面，接着上一局
-//   E 结局：只差最后一仗的局，打赢 → 天下一统、解锁下一档难度
-//   F 后期的大场面：两边各长八年，开战，量帧时间
+// 整套流程的自检：起 Vite、无头 Chrome 打开游戏，照着真人的操作走（鼠标点界面上的按钮和岛上的格子、按住拖、键盘按快捷键）：
+//   A 标题：换帝国、看帮助、开始
+//   B 建造：指着空地看预览（⚡ 连锁 +N、头顶的小牌子）→ 放牌 → 有朝向的牌先转再放、放下再转 → 扩地
+//           → 两座同名同级的拖到一起合并 → 拖到空地移位 → 同名牌叠上去（头顶冒 ⬆）→ 花钱升级 → 卖牌、换牌 → 换对手、侦察
+//   C 开战：战前连锁演一两秒 → 战场；点战场放神迹、倍速；输一场（掉一颗心、对手不长）；赢一场（拆一道墙、战利品三选一）
+//   D 存档：建造阶段刷新页面，接着上一局；旧版本的存档不认
+//   E 四个帝国的神迹各放一次
+//   F 五套招牌连锁：摆好的阵型，核对脉冲、词条、召出来的东西，各截仪式和开战两张
+//   G 结局：只差最后一仗的局，打赢 → 天下一统、解锁下一档难度
+//   H 后期的大场面：两边各长十几年、步兵再乘四倍凑满一边 150 个，开战，量帧时间
 // 每一步对一下状态（window.__game.state()），关键画面截图到 apps/web/qa/out/。
-// 调试接口只用来摆场面（cheat.hand 给指定的牌、cheat.win / lose 定输赢、cheat.grow 快进）；操作本身走的是真实的输入。
+// 调试接口只用来摆场面（cheat.hand 给指定的牌、cheat.win / lose 定输赢、cheat.grow 快进、cheat.preset 摆阵）；操作本身走的是真实的输入。
 // 用法：node apps/web/qa/play.mjs [--headed] [--size 1600x900]
-import { sleep, start } from './lib.mjs';
+import { dragHex, neighbors, sleep, start } from './lib.mjs';
 
 const argv = process.argv.slice(2);
 const sizeArg = argv.includes('--size') ? argv[argv.indexOf('--size') + 1] : '1600x900';
@@ -17,7 +20,17 @@ const tagOf = `${width}`;
 const q = await start({ width, height, headed: argv.includes('--headed') });
 const st = () => q.state();
 const shot = (n) => q.shot(`${tagOf}-${n}`);
-const empties = (s) => s.run.hexes.map((h, i) => (i > 0 && h.unlocked && h.district === null && h.buildable ? i : -1)).filter((i) => i > 0);
+const probe = (id) => q.page.evaluate((i) => window.__game.find(i), id);
+const empties = (s) => s.run.hexes.map((h, i) => (i > 0 && h.unlocked && h.card === null && h.buildable ? i : -1)).filter((i) => i > 0);
+const hexOf = (s, card) => s.run.hexes.findIndex((h) => h.unlocked && h.card === card);
+const toBattle = async () => {
+  await q.key('Space', 200);
+  await q.waitFor(() => window.__game.state().screen === 'battle', 20000);
+};
+const finish = async (how) => {
+  await q.cheat(how);
+  await q.waitFor(() => window.__game.state().screen === 'report', 30000);
+};
 
 try {
   // ───── A 标题 ─────
@@ -25,217 +38,287 @@ try {
   let s = await st();
   q.check('开在标题画面上', s.screen === 'title' && s.run === null);
   await shot('01-title');
-  await q.click('doc-swarm');
-  await q.click('doc-forge');
+  for (const e of ['aztec', 'qin', 'greece', 'egypt']) await q.click(`emp-${e}`, 250);
+  q.check('神王难度还锁着', (await probe('diff-1')).disabled === true);
   await q.click('btn-help', 250);
   q.check('"怎么玩"打得开', (await st()).help === true);
   await shot('02-help');
   await q.key('Escape', 250);
   q.check('Esc 关掉它', (await st()).help === false);
-  await q.click('btn-start', 900);
+  await q.click('btn-start', 1000);
   s = await st();
-  q.check('开始：进了建造，手里四张牌，三颗心', s.screen === 'build' && s.run.hand.length === 4 && s.run.hearts === 3 && s.run.doctrine === 'forge', JSON.stringify(s.run.hand));
-  q.check('开局没有三角', s.ev.triangles.length === 0);
+  q.check('开始：古埃及，进了建造，手里四张牌（农庄、金字塔、陵墓 + 一张），三颗心', s.screen === 'build' && s.run.empire === 'egypt' && s.run.hand.length === 4 && s.run.hand[0] === 'farm' && s.run.hand[1] === 'pyramid' && s.run.hand[2] === 'tomb' && s.run.hearts === 3, JSON.stringify(s.run.hand));
+  q.check('开局没有连锁', s.ev.acts.every((a) => a === 0));
   await shot('03-build');
 
   // ───── B 建造 ─────
-  // 扩地：点一块没开的地（内圈的六格凑不出三角——每个三角都要用到一格外圈）
-  await q.cheat('gold', 400);
-  const barracks = s.run.hexes.findIndex((h) => h.district === 'barracks');
-  const triples = await q.page.evaluate(() => window.__game.triples());
-  const wantArc = triples.find((t) => t.includes(barracks) && t.every((i) => s.run.hexes[i].buildable));
-  const locked = wantArc !== undefined ? wantArc.find((i) => !s.run.hexes[i].unlocked) : s.run.hexes.findIndex((h) => !h.unlocked);
+  const barracks = hexOf(s, 'barracks');
+  const near = neighbors(barracks).filter((i) => empties(s).includes(i));
+  const far = empties(s).filter((i) => !neighbors(barracks).includes(i));
+  // 农庄指着校场旁边的空地：预览里有"连锁 +1"，校场头顶的牌子变成 ⚡×1
+  await q.hoverHex(near[0], 400);
+  s = await st();
+  q.check('指着校场旁边：预览说连锁 +1、战力涨', s.preview !== null && s.preview.hex === near[0] && s.preview.dActs === 1 && s.preview.dPower > 0, JSON.stringify(s.preview));
+  q.check('校场头顶的牌子：⚡×1，标着"变了"', s.chips.some((c) => c.hex === barracks && c.acts === 1 && c.changed) && (await probe(`acts-${barracks}`)) !== null);
+  await shot('04-preview-chain');
+  if (far.length > 0) {
+    await q.hoverHex(far[0], 300);
+    q.check('指着离校场远的空地：没有连锁', (await st()).preview.dActs === 0);
+  }
+  await q.clickHex(near[0], 400);
+  s = await st();
+  q.check('点下去：农庄放下了，校场开战前会被点亮一次', s.run.hexes[near[0]].card === 'farm' && s.ev.acts[barracks] === 1 && s.run.hand.length === 3);
+  // 金字塔：有朝向。先给的是最好的朝向；按 R 转一下再放；放下之后选中它再转
+  const spot = empties(s).find((i) => neighbors(i).includes(0)) ?? empties(s)[0];
+  await q.hoverHex(spot, 400);
+  s = await st();
+  q.check('金字塔的预览带朝向', s.preview !== null && s.preview.oriented === true);
+  const rot0 = s.placeRot;
+  await q.key('KeyR', 250);
+  s = await st();
+  q.check('放之前按 R：朝向转了一格', s.placeRot === (rot0 + 1) % 6, `${rot0} → ${s.placeRot}`);
+  await shot('05-preview-rotate');
+  await q.clickHex(spot, 400);
+  s = await st();
+  q.check('放下去：朝向就是刚才转到的', s.run.hexes[spot].card === 'pyramid' && s.run.hexes[spot].rot === (rot0 + 1) % 6);
+  await q.page.mouse.move(40, 600);
   await q.key('Escape', 150);
+  await q.cheat('hand', []);
+  await q.clickHex(spot, 300);
+  q.check('点已有的建筑：选中它，面板上有"转向"', (await st()).selectedHex === spot && (await probe('btn-rotate')) !== null);
+  await q.key('KeyR', 300);
+  q.check('选中之后按 R：建筑转了', (await st()).run.hexes[spot].rot === (rot0 + 2) % 6);
+  await q.click('btn-rotate', 300);
+  q.check('点"转向"也转', (await st()).run.hexes[spot].rot === (rot0 + 3) % 6);
+  await q.key('Escape', 150);
+
+  // 扩地
+  await q.cheat('gold', 600);
+  s = await st();
+  const locked = s.run.hexes.findIndex((h) => !h.unlocked);
   await q.clickHex(locked, 300);
-  q.check('点一块没开的地：选中它，面板上有"扩地"', (await st()).selectedHex === locked && (await q.page.evaluate(() => window.__game.find('btn-expand'))) !== null);
+  q.check('点一块没开的地：面板上有"扩地"', (await st()).selectedHex === locked && (await probe('btn-expand')) !== null);
   await q.click('btn-expand', 500);
   s = await st();
-  q.check('扩地：开了相连的三格，花了金币', s.run.hexes.filter((h) => h.unlocked).length === 10 && s.run.expands === 1 && s.run.gold < 400);
-  await shot('03b-expanded');
-  // 找一个含兵营、另外两格都是空地的三格；没有就找三格全是空地的
-  const free = new Set(empties(s));
-  let tri = triples.find((t) => t.includes(barracks) && t.filter((i) => free.has(i)).length === 2);
-  let plan;
-  if (tri) plan = [['farm', tri.find((i) => i !== barracks)], ['academy', tri.filter((i) => i !== barracks)[1]]];
-  else {
-    tri = triples.find((t) => t.every((i) => free.has(i)));
-    plan = [['barracks', tri[0]], ['farm', tri[1]], ['academy', tri[2]]];
-  }
-  await q.cheat('hand', [...plan.map((p) => p[0]), 'tower']);
-  // 指着第一块要放的地：出预览
-  await q.hoverHex(plan[0][1], 350);
+  q.check('扩地：开了相连的三格，花了金币', s.run.hexes.filter((h) => h.unlocked).length === 10 && s.run.expands === 1 && s.run.gold < 600);
+
+  // 合并：放两座箭楼，按住一座拖到另一座上
+  await q.cheat('hand', ['tower', 'tower']);
   s = await st();
-  q.check('指着空地：浮出"放这里会怎样"', s.preview !== null && s.preview.hex === plan[0][1] && (await q.page.evaluate(() => window.__game.find('preview'))) !== null, JSON.stringify(s.preview));
-  await shot('04-preview');
-  const powerBefore = s.ev.power;
-  await q.clickHex(plan[0][1], 350);
+  const [e1, e2, e3] = empties(s);
+  await q.clickHex(e1, 300);
+  await q.clickHex(e2, 300);
+  await q.page.mouse.move(40, 600);
   s = await st();
-  q.check('点下去：牌放下了，手里少一张', s.run.hexes[plan[0][1]].district === plan[0][0] && s.run.hand.length === plan.length, `${s.run.hexes[plan[0][1]].district}`);
-  for (let k = 1; k < plan.length - 1; k++) await q.clickHex(plan[k][1], 300);
-  // 最后一格：预览里应当写着凑成三角
-  await q.hoverHex(plan[plan.length - 1][1], 350);
+  q.check('放了两座一级箭楼', s.run.hexes[e1].card === 'tower' && s.run.hexes[e2].card === 'tower' && s.run.hexes[e1].level === 1);
+  let release = await dragHex(q, e1, e2);
   s = await st();
-  q.check('凑三角的最后一格：预览里写着三角的名字', s.preview !== null && typeof s.preview.triangle === 'string', JSON.stringify(s.preview));
-  await shot('05-preview-triangle');
-  await q.clickHex(plan[plan.length - 1][1], 500);
+  q.check('按住拖：拖着的那座记着', s.dragging === e1 && s.hoverHex === e2);
+  await shot('06-drag-merge');
+  await release();
   s = await st();
-  q.check('凑成了一个三角，战力涨了', s.ev.triangles.length === 1 && s.ev.power > powerBefore, `${powerBefore.toFixed(1)} → ${s.ev.power.toFixed(1)}`);
-  await shot('06-triangle');
-  // 山岭上放不了
-  const mountain = s.run.hexes.findIndex((h, i) => i > 0 && h.unlocked && h.terrain === 'mountain');
-  if (mountain > 0) {
-    await q.clickHex(mountain, 250);
-    s = await st();
-    q.check('山岭上放不了牌', s.run.hexes[mountain].district === null && s.run.hand.length === 1);
-  }
-  // 选中兵营：升级、推进时代、移位
-  const b = (await st()).run.hexes.findIndex((h) => h.district === 'barracks');
-  await q.cheat('gold', 400);
-  await q.cheat('science', 60);
+  q.check('松手：两座并成一座二级的，原来那格空了，不花钱', s.run.hexes[e2].card === 'tower' && s.run.hexes[e2].level === 2 && s.run.hexes[e1].card === null && s.dragging === -1);
+  const goldBefore = s.run.gold;
+  // 移位：拖到空地上；每年头一次免费
+  release = await dragHex(q, e2, e3);
+  await release();
+  s = await st();
+  q.check('拖到空地：搬过去了，等级跟着走，头一次免费', s.run.hexes[e3].card === 'tower' && s.run.hexes[e3].level === 2 && s.run.hexes[e2].card === null && s.run.gold === goldBefore && s.run.moved === true);
+  release = await dragHex(q, e3, e2);
+  await release();
+  s = await st();
+  q.check('再搬一次：收钱了', s.run.hexes[e2].card === 'tower' && s.run.gold < goldBefore);
+  release = await dragHex(q, e2, barracks);
+  await release();
+  s = await st();
+  q.check('拖到不同名的建筑上：不动', s.run.hexes[e2].card === 'tower' && s.run.hexes[barracks].card === 'barracks');
+  // 同名牌叠上去：那座建筑头顶冒 ⬆
+  await q.cheat('hand', ['tower']);
+  await sleep(250);
+  s = await st();
+  q.check('手里一张箭楼：岛上的箭楼头顶冒"⬆ 升级"', s.chips.some((c) => c.hex === e2 && c.stack) && (await probe(`stack-${e2}`)) !== null);
+  await q.hoverHex(e2, 300);
+  await shot('07-stack-hint');
+  await q.clickHex(e2, 400);
+  s = await st();
+  q.check('叠上去：升到三级，牌用掉了', s.run.hexes[e2].level === 3 && s.run.hand.length === 0);
+  // 花钱升级
+  await q.clickHex(barracks, 300);
+  const g1 = (await st()).run.gold;
+  await q.key('KeyU', 300);
+  s = await st();
+  q.check('选中校场按 U：升到二级，花了金币', s.run.hexes[barracks].level === 2 && s.run.gold < g1);
   await q.key('Escape', 150);
-  await q.clickHex(b, 300);
-  s = await st();
-  q.check('点已有的建筑：选中它', s.selectedHex === b);
-  await q.click('btn-upgrade', 300);
-  s = await st();
-  q.check('升一级：花了金币', s.run.hexes[b].level === 2 && s.run.gold < 400, `gold=${s.run.gold}`);
-  await q.click('btn-modernize', 400);
-  s = await st();
-  q.check('推进时代：花了科研，这一格到了铁骑时代', s.run.hexes[b].era === 2 && s.run.science < 60, `science=${s.run.science}`);
-  await shot('07-modernized');
-  const dest = empties(s).find((i) => !tri.includes(i)) ?? empties(s)[0];
-  if (dest !== undefined) {
-    await q.click('btn-move', 250);
-    q.check('点"移位"：拎起来了', (await st()).moving === b);
-    await q.clickHex(dest, 350);
-    s = await st();
-    q.check('点空地：搬过去了，等级和时代跟着走', s.run.hexes[dest].district === 'barracks' && s.run.hexes[dest].level === 2 && s.run.hexes[dest].era === 2 && s.run.hexes[b].district === null);
-  }
-  // 卖牌、换牌
-  const goldA = (await st()).run.gold;
-  await q.click('card-0', 200);
-  await q.click('btn-sell', 250);
-  s = await st();
-  q.check('卖牌：少一张、多几个金币', s.run.hand.length === 0 && s.run.gold > goldA);
+  q.check('圣山上放不了牌', await q.page.evaluate(() => { const g = window.__game; const s = g.state(); const m = s.run.hexes.findIndex((h, i) => i > 0 && h.unlocked && !h.buildable); return m < 0 || !g.canPlace(0, m); }));
+  // 换牌、卖牌
   await q.click('btn-redraw', 300);
   s = await st();
   q.check('换牌：抽了三张，花了金币', s.run.hand.length === 3 && s.run.redraws === 1);
-  // 换对手、侦察
-  const other = [0, 1, 2].find((i) => i !== s.run.target);
-  await q.click(`rival-${other}`, 300);
+  const g2 = s.run.gold;
+  await q.click('btn-sell', 300);
   s = await st();
-  q.check('点对手的名字：换了目标', s.run.target === other);
-  await q.click(`scout-${other}`, 1400);
+  q.check('卖牌：少一张、多几个金币', s.run.hand.length === 2 && s.run.gold > g2);
+  // 换对手、侦察
+  const other = (s.run.target + 1) % 3;
+  await q.click(`rival-${other}`, 300);
+  q.check('点对手的名字：换了目标', (await st()).run.target === other);
+  await q.key('KeyS', 1300);
   q.check('侦察：镜头去看它的城', (await st()).scouting === true);
-  await shot('09-scout');
+  await shot('08-scout');
   await q.key('Escape', 900);
   q.check('Esc 回自己的岛', (await st()).scouting === false);
 
   // ───── C 开战 ─────
-  await q.cheat('gold', 300);
-  await q.click('btn-battle', 2600);
   s = await st();
-  q.check('开战：两边都有兵上场', s.screen === 'battle' && s.battle.alive[0] > 0 && s.battle.alive[1] > 0, JSON.stringify(s.battle.alive));
+  const totalActs = s.ev.acts.reduce((a, b) => a + b, 0);
+  const t0 = Date.now();
+  await q.key('Space', 350);
+  s = await st();
+  q.check('开战：先进战前连锁', s.screen === 'ritual' && s.ritual !== null && s.ritual.total === totalActs && totalActs > 0, JSON.stringify(s.ritual));
+  await sleep(500);
+  await shot('09-ritual');
+  await q.waitFor(() => window.__game.state().screen === 'battle', 20000);
+  const ritualMs = Date.now() - t0;
+  q.check('连锁演了一两秒就开打', ritualMs > 1300 && ritualMs < 3200, `${ritualMs} ms`);
+  s = await st();
+  q.check('战场上两边都有兵', s.battle.alive[0] > 0 && s.battle.alive[1] > 0, JSON.stringify(s.battle.alive));
+  await sleep(1800);
   await shot('10-battle');
-  await q.cheat('strikeReady');
+  await q.cheat('miracleReady');
   await sleep(150);
-  const aim = await q.page.evaluate(() => window.__game.fieldScreen(20, 0));
-  await q.clickAt(aim.x, aim.y, 250);
-  s = await st();
-  q.check('攒满了点战场：统帅技放出去了', s.battle.strike < 50, `strike=${s.battle.strike.toFixed(0)}`);
-  await shot('11-strike');
-  const g0 = s.run.gold;
-  await q.click('btn-merc', 250);
-  s = await st();
-  q.check('叫佣兵：花了金币、这一场的次数用掉了', s.battle.mercLeft === 0 && s.run.gold < g0, `gold ${g0} → ${s.run.gold}`);
-  await q.click('btn-bribe', 250);
-  s = await st();
-  q.check('收买：次数用掉了', s.battle.bribeLeft === 0);
-  await q.click('btn-speed', 150);
+  const fp = await q.page.evaluate(() => window.__game.fieldScreen(18, 0));
+  await q.clickAt(fp.x, fp.y, 500);
+  q.check('攒满了点战场：神迹放出去了', (await st()).battle.casts === 1);
+  await shot('11-miracle');
+  await q.click('btn-speed', 200);
   q.check('倍速切到 2×', (await st()).speed === 2);
-  await q.click('btn-speed', 150);
-  await shot('12-battle-mercs');
-  // 输一场
-  const rivalPower = (await st()).run.rivals.map((r) => r.power);
-  await q.cheat('lose');
-  await q.waitFor(() => window.__game.state().screen === 'report', 30000);
+  await q.click('btn-speed', 100);
+  const rivalsBefore = JSON.stringify((await st()).run.rivals.map((r) => r.power));
+  await finish('lose');
   s = await st();
-  q.check('输了：战报写着败，掉一颗心', s.report.won === false && s.run.hearts === 2 && s.run.year === 2);
-  await shot('13-report-lost');
-  await q.click('btn-next', 600);
-  s = await st();
-  q.check('输的那一年对手不长；照常发牌，回到建造', s.screen === 'build' && s.run.rivals.every((r, i) => Math.abs(r.power - rivalPower[i]) < 1e-6) && s.run.hand.length > 3);
-  // 赢一场
-  const target = s.run.target;
-  await q.key('Space', 2200);
-  await q.cheat('win');
-  await q.waitFor(() => window.__game.state().screen === 'report', 30000);
-  s = await st();
-  q.check('赢了：对手少一道墙', s.report.won === true && s.run.rivals[target].walls === 3 && s.run.wins === 1);
-  await shot('14-report-won');
+  q.check('输了：战报写着败，掉一颗心', s.report.won === false && s.run.hearts === 2);
+  await shot('12-report-lost');
   await q.key('Enter', 600);
   s = await st();
-  q.check('战利品三选一，头一张是败者的专属建筑', s.screen === 'loot' && s.run.loot.length === 3);
-  await shot('15-loot');
-  const first = s.run.loot[0];
-  await q.click('loot-0', 400);
+  q.check('输的那一年对手不长；照常发牌，回到建造', s.screen === 'build' && JSON.stringify(s.run.rivals.map((r) => r.power)) === rivalsBefore && s.run.year === 2 && s.run.hand.length >= 3);
+  const walls = s.run.rivals[s.run.target].walls;
+  await toBattle();
+  await finish('win');
   s = await st();
-  q.check('拿了：牌进了手里，进入下一年', s.screen === 'build' && s.run.hand.includes(first) && s.run.year === 3);
+  q.check('赢了：对手少一道墙', s.report.won === true && s.run.rivals[s.report.rival].walls === walls - 1);
+  await q.key('Enter', 600);
+  s = await st();
+  q.check('战利品三选一，头一张是败者的专属牌', s.screen === 'loot' && s.run.loot.length === 3, JSON.stringify(s.run.loot));
+  await shot('13-loot');
+  const lootCard = s.run.loot[0], handBefore = s.run.hand.length;
+  await q.click('loot-0', 500);
+  s = await st();
+  q.check('拿了：牌进了手里，进入下一年', s.screen === 'build' && s.run.hand.includes(lootCard) && s.run.hand.length === Math.min(6, handBefore + 1) && s.run.year === 3);
 
   // ───── D 存档 ─────
-  await q.open('mute=1&seed=11');
-  await q.page.evaluate(() => localStorage.clear());
-  await q.open('mute=1&seed=11');
-  await q.click('btn-start', 700);
+  await q.page.evaluate(() => { localStorage.clear(); localStorage.setItem('hex-dynasty.meta.v1', '{"v":1,"unlocked":3,"best":{"forge":2,"swarm":-1,"tech":-1,"gold":-1},"runs":9,"wins":4,"run":null}'); });
+  await q.open('mute=1&seed=9');
   s = await st();
-  const spot = empties(s)[0];
-  await q.clickHex(spot, 350);
-  const placed = (await st()).run.hexes[spot].district;
-  await q.open('mute=1&seed=11');
+  q.check('旧版本的存档不认：从头开始，难度没被带过来', s.screen === 'title' && s.unlocked === 0 && s.saved === false);
+  await q.click('emp-qin', 200);
+  await q.click('btn-start', 900);
   s = await st();
-  q.check('刷新之后标题上有"继续上一局"', s.screen === 'title' && s.saved === true && (await q.page.evaluate(() => window.__game.find('btn-continue'))) !== null);
-  await q.click('btn-continue', 700);
+  const e0 = empties(s)[0];
+  await q.clickHex(e0, 400);
+  const placed = (await st()).run.hexes[e0].card;
+  await q.open('mute=1&seed=9');
   s = await st();
-  q.check('接着上一局：刚才放的建筑还在', s.screen === 'build' && s.run.hexes[spot].district === placed && placed !== null, `${placed}`);
+  q.check('刷新之后标题上有"继续上一局"', s.screen === 'title' && s.saved === true && (await probe('btn-continue')) !== null);
+  await q.click('btn-continue', 900);
+  s = await st();
+  q.check('接着上一局：大秦，刚才放的建筑还在', s.screen === 'build' && s.run.empire === 'qin' && s.run.hexes[e0].card === placed, placed);
 
-  // ───── E 结局 ─────
+  // ───── E 四个帝国的神迹 ─────
+  for (const e of ['egypt', 'aztec', 'qin', 'greece']) {
+    await q.open('fresh=1&mute=1&seed=21');
+    await q.click(`emp-${e}`, 200);
+    await q.click('btn-start', 800);
+    await q.cheat('grow', 4);
+    await toBattle();
+    await sleep(1500);
+    await q.cheat('miracleReady');
+    await sleep(120);
+    await q.key('Space', 450);
+    s = await st();
+    const ok = s.battle.casts === 1 && (e === 'aztec' ? s.battle.moon > 0 : e === 'qin' ? s.battle.ward > 0 : true);
+    q.check(`${e} 的神迹：放出去了${e === 'aztec' ? '，血月亮着' : e === 'qin' ? '，前排举着盾' : ''}`, ok, JSON.stringify({ casts: s.battle.casts, moon: s.battle.moon, ward: s.battle.ward }));
+    await shot(`14-miracle-${e}`);
+  }
+
+  // ───── F 五套招牌连锁 ─────
+  const presets = [
+    ['sunwall', 'qin', (v) => v.walls.length === 1 && v.acts[1] >= 2 && v.acts[2] >= 2 && v.traits[1]?.includes('sun') && v.towers.some((t) => t.kind === 'crossbow' && t.volley > 0), '狼烟扫过连弩和金字塔；连弩带日炎、开战多一波齐射'],
+    ['undead', 'aztec', (v) => v.traits[1]?.includes('bandage') && v.traits[1]?.includes('obsidian') && v.squads.some((x) => x.kind === 'jaguar' && x.from === 1), '豹武士同时带绷带和锯刃'],
+    ['prism', 'egypt', (v) => [10, 11, 12].every((t) => v.acts[t] >= 2) && v.bolts.reduce((a, b) => a + b, 0) >= 8, '三座雷神殿都存了雷'],
+    ['twins', 'greece', (v) => v.links.some((l) => l[0] === 2 && l[1] === 4) && v.acts[4] === 2 && v.squads.some((x) => x.kind === 'serpent' && x.count === 2), '星环塔把两道狼烟传进血祭坛，两条羽蛇'],
+    ['colossus', 'qin', (v) => ['bronze', 'thunder'].every((t) => v.traits[2]?.includes(t) && v.traits[10]?.includes(t)) && v.squads.some((x) => x.kind === 'colossus') && v.squads.some((x) => x.kind === 'hoplite'), '巨像和重盾都披甲带电'],
+  ];
+  for (const [key, emp, test, what] of presets) {
+    await q.open('fresh=1&mute=1&seed=33');
+    await q.click(`emp-${emp}`, 200);
+    await q.click('btn-start', 800);
+    const ok = await q.cheat('preset', key);
+    await sleep(700);
+    s = await st();
+    q.check(`招牌连锁「${key}」：${what}`, ok === true && test(s.ev) === true, JSON.stringify({ acts: s.ev.acts, squads: s.ev.squads.map((x) => `${x.kind}×${x.count}`) }));
+    await shot(`15-${key}-build`);
+    await q.key('Space', 900);
+    await shot(`15-${key}-ritual`);
+    await q.waitFor(() => window.__game.state().screen === 'battle', 20000);
+    await sleep(key === 'prism' ? 1500 : 2600);
+    await shot(`15-${key}-battle`);
+    s = await st();
+    if (key === 'undead') {
+      await q.waitFor(() => window.__game.state().battle.mummies > 0 || window.__game.state().battle.over, 40000);
+      q.check('不死豹神：真有豹武士裹着绷带爬起来', (await st()).battle.mummies > 0);
+      await shot('15-undead-mummies');
+    }
+    if (key === 'twins') q.check('双羽蛇：战场上有羽蛇', s.battle.kinds.includes('serpent'));
+    if (key === 'colossus') q.check('十二金人：战场上有青铜巨像和重盾兵', s.battle.kinds.includes('colossus') && s.battle.kinds.includes('hoplite'));
+  }
+
+  // ───── G 结局 ─────
+  await q.open('mute=1&seed=7');
+  await q.page.evaluate(() => localStorage.clear());
+  await q.open('mute=1&seed=7');
+  await q.click('btn-start', 800);
   await q.cheat('almostWon');
-  await q.key('Space', 2000);
-  await q.cheat('win');
-  await q.waitFor(() => window.__game.state().screen === 'report', 30000);
+  await toBattle();
+  await finish('win');
   await q.key('Enter', 700);
   s = await st();
-  q.check('打下最后一仗：天下一统，解锁下一档难度', s.screen === 'end' && s.run.phase === 'won' && s.unlocked === 1 && s.best.forge === 0);
+  q.check('打下最后一仗：天下一统，解锁下一档难度', s.screen === 'end' && s.run.phase === 'won' && s.unlocked === 1);
   await shot('16-end');
   await q.key('Enter', 500);
   s = await st();
-  const tier1 = await q.page.evaluate(() => window.__game.find('tier-1'));
-  q.check('回到标题：第二档能选了，打完的局不再留着', s.screen === 'title' && tier1 !== null && tier1.disabled === false && s.saved === false);
-  await q.page.evaluate(() => localStorage.clear());
+  q.check('回到标题：神王能选了，打完的局不再留着', s.screen === 'title' && s.saved === false && (await probe('diff-1')).disabled === false);
 
-  // ───── F 后期的大场面 ─────
-  await q.open('fresh=1&mute=1&seed=5');
-  await q.click('doc-swarm');
-  await q.click('btn-start', 700);
-  await q.cheat('grow', 9);
-  await sleep(500);
-  s = await st();
+  // ───── H 后期的大场面 ─────
+  await q.click('emp-greece', 200);
+  await q.click('btn-start', 800);
+  await q.cheat('grow', 13);
+  await sleep(600);
   await shot('17-late-build');
-  await q.key('Space', 4000);
-  s = await st();
+  await q.cheat('horde', 4);
+  await toBattle();
+  await sleep(3200);
   const perf = await q.page.evaluate(() => window.__game.perf());
-  q.check('后期开战：两边加起来两百个兵以上，帧时间稳', s.battle.units >= 200 && perf.frameMs < 20, `兵 ${s.battle.units}，帧 ${perf.frameMs.toFixed(1)} ms（最慢 ${perf.worstMs.toFixed(1)}），绘制 ${perf.drawCalls} 次，实例 ${perf.instances}，三角 ${perf.triangles}`);
+  q.check('后期开战：兵多、帧时间稳', perf.units >= 240 && perf.frameMs < 17 && perf.worstMs < 34, `兵 ${perf.units}，帧 ${perf.frameMs.toFixed(1)} ms（最慢 ${perf.worstMs.toFixed(1)}），绘制 ${perf.drawCalls} 次，实例 ${perf.instances}，三角 ${perf.triangles}`);
   await shot('18-late-battle');
-  await sleep(5000);
+  await sleep(4000);
   await shot('19-late-battle-2');
   q.check('控制台没有报错', q.problems.filter((p) => p.startsWith('[')).length === 0, q.problems.filter((p) => p.startsWith('[')).join(' | '));
 } catch (e) {
-  q.check(`流程中断：${e.message}`, false);
+  q.check('脚本没跑完', false, e.stack ?? String(e));
   await shot('99-failure').catch(() => {});
 }
-
 console.log(q.log.join('\n'));
-const failed = q.log.filter((l) => l.startsWith('✗')).length;
-console.log(failed === 0 ? `\n全部通过（${sizeArg}）。截图 ${q.shots.length} 张在 apps/web/qa/out/` : `\n${failed} 项没过（${sizeArg}）`);
+const failed = q.log.filter((l) => l.startsWith('✗'));
+console.log(failed.length === 0 ? `\n全部通过（${width}x${height}）。截图 ${q.shots.length} 张在 apps/web/qa/out/` : `\n${failed.length} 项没过（${width}x${height}）`);
 await q.close();
-process.exit(failed === 0 ? 0 : 1);
+process.exit(failed.length === 0 ? 0 : 1);

@@ -1,15 +1,19 @@
 // 声音：全部现合成（WebAudio），没有素材也能跑；assets/audio/ 下有生成的音效时，同名的那一条改放生成的。
 // 战场上同一种声音挨得太近会糊成一片，所以每种声音有个最短间隔。
 export type Cue =
-  | 'click' | 'error' | 'place' | 'upgrade' | 'eraup' | 'triangle' | 'redraw' | 'expand' | 'coins' | 'sell' | 'move'
-  | 'horn' | 'hit' | 'heavy' | 'death' | 'merc' | 'bribe' | 'win' | 'lose' | 'victory' | 'defeat' | 'loot';
+  | 'click' | 'error' | 'place' | 'upgrade' | 'merge' | 'rotate' | 'chain' | 'ascend' | 'redraw' | 'expand' | 'coins' | 'sell' | 'move' | 'loot'
+  | 'ritual' | 'horn' | 'hit' | 'heavy' | 'death' | 'beam' | 'bolt' | 'zap' | 'burst' | 'revive' | 'block' | 'turn' | 'ready'
+  | 'win' | 'lose' | 'victory' | 'defeat';
+export type MiracleKey = 'egypt' | 'aztec' | 'qin' | 'greece';
 
 export interface Sound {
   unlock(): void;
   cue(name: Cue): void;
-  /** 兵的出手声：era 1–5；tower = 箭塔的炮 */
-  shot(era: number, tower: boolean): void;
-  strike(era: number): void;
+  /** 战前连锁的一拍：第几波就升到第几个音（五声音阶，音高是算出来的，准） */
+  note(step: number): void;
+  /** 出手声。look：0 箭 1 日炎箭 2 雷箭 3 锯刃箭 4 火球 5 吐息 6 弩矢；tower = 从本岛射来的 */
+  shot(look: number, tower: boolean): void;
+  miracle(empire: MiracleKey): void;
   /** 背景：0 = 建造（海风），1 = 开战（鼓） */
   ambience(mode: number): void;
   toggleMute(): boolean;
@@ -18,8 +22,9 @@ export interface Sound {
 export class NullSound implements Sound {
   unlock(): void {}
   cue(): void {}
+  note(): void {}
   shot(): void {}
-  strike(): void {}
+  miracle(): void {}
   ambience(): void {}
   toggleMute(): boolean {
     return true;
@@ -207,26 +212,38 @@ export class SynthSound implements Sound {
 
   cue(name: Cue): void {
     if (this.ac === null) return;
-    const gap = name === 'hit' ? 0.07 : name === 'death' ? 0.09 : name === 'heavy' ? 0.12 : 0.03;
+    const gap = name === 'hit' ? 0.07 : name === 'death' ? 0.09 : name === 'heavy' || name === 'zap' || name === 'burst' || name === 'block' ? 0.12 : name === 'bolt' || name === 'beam' ? 0.1 : 0.03;
     if (!this.gate(name, gap)) return;
-    if (name !== 'hit' && name !== 'death' && name !== 'click' && name !== 'error' && this.sample(name, name === 'horn' || name === 'victory' || name === 'defeat' ? 0.8 : 0.6)) return;
+    // 生成的音效：同名的直接放
+    const sampled = name !== 'hit' && name !== 'death' && name !== 'click' && name !== 'error';
+    if (sampled && this.sample(name, name === 'horn' || name === 'victory' || name === 'defeat' || name === 'ascend' ? 0.8 : 0.6)) return;
     switch (name) {
       case 'click': this.tone(620, 480, 0.05, 'sine', 0.07); break;
       case 'error': this.tone(170, 110, 0.14, 'sawtooth', 0.07); break;
       case 'place': this.tone(160, 70, 0.14, 'triangle', 0.26); this.noise(0.08, 0.14, 160, 1300); this.tone(330, 420, 0.12, 'sine', 0.09, 0.04); break;
       case 'upgrade': this.tone(160, 80, 0.12, 'triangle', 0.2); this.chord([440, 660, 880], 0.2, 'triangle', 0.12, 0.05); break;
-      case 'eraup': this.chord([261.6, 329.6, 392, 523.3, 659.3, 784], 0.6, 'sawtooth', 0.07, 0.07); this.noise(0.5, 0.08, 400, 5000, 0.1); break;
-      case 'triangle': this.chord([523.3, 659.3, 784, 1046.5], 0.4, 'triangle', 0.14, 0.055); break;
+      case 'merge': this.tone(140, 70, 0.16, 'triangle', 0.22); this.chord([392, 587.3, 784, 1174.7], 0.3, 'triangle', 0.12, 0.05); break;
+      case 'rotate': this.noise(0.07, 0.1, 500, 3000); this.tone(300, 360, 0.07, 'triangle', 0.08, 0.02); break;
+      case 'chain': this.chord([523.3, 659.3, 784, 1046.5], 0.4, 'triangle', 0.14, 0.055); break;
+      case 'ascend': this.chord([261.6, 329.6, 392, 523.3, 659.3, 784, 1046.5], 0.9, 'sawtooth', 0.07, 0.08); this.noise(0.8, 0.08, 400, 5000, 0.1); break;
       case 'redraw': this.noise(0.16, 0.12, 900, 5000); this.noise(0.12, 0.1, 900, 5000, 0.09); break;
       case 'expand': this.noise(0.5, 0.16, 80, 700); this.chord([196, 247, 294], 0.45, 'triangle', 0.1, 0.08); break;
       case 'coins': case 'loot': for (let i = 0; i < 5; i++) this.tone(1300 + i * 130, 1650 + i * 120, 0.15, 'sine', 0.09, i * 0.055); break;
       case 'sell': this.tone(1300, 1700, 0.12, 'sine', 0.09); break;
       case 'move': this.noise(0.18, 0.12, 300, 2200); this.tone(240, 180, 0.12, 'triangle', 0.1, 0.06); break;
+      case 'ritual': this.tone(98, 98, 0.9, 'sine', 0.2); this.noise(0.5, 0.06, 2000, 7000); break;
       case 'horn': this.tone(110, 146.8, 0.6, 'sawtooth', 0.14); this.tone(164.8, 220, 0.7, 'triangle', 0.16, 0.05); this.noise(0.3, 0.1, 90, 600); break;
       case 'hit': this.noise(0.05, 0.05, 500, 2600); break;
       case 'heavy': this.tone(120, 40, 0.2, 'triangle', 0.18); this.noise(0.16, 0.14, 80, 1000); break;
       case 'death': this.noise(0.09, 0.05, 200, 1200); break;
-      case 'merc': case 'bribe': this.tone(880, 1320, 0.14, 'sine', 0.15); this.tone(1320, 1760, 0.24, 'triangle', 0.14, 0.07); for (let i = 0; i < 3; i++) this.tone(1500 + i * 150, 1800 + i * 150, 0.12, 'sine', 0.08, 0.15 + i * 0.05); break;
+      case 'beam': this.tone(1400, 520, 0.32, 'sawtooth', 0.07); this.tone(700, 260, 0.36, 'sine', 0.1); break;
+      case 'bolt': this.noise(0.22, 0.2, 300, 6000); this.tone(90, 38, 0.3, 'triangle', 0.2, 0.02); break;
+      case 'zap': this.noise(0.07, 0.09, 2500, 9000); this.tone(1800, 900, 0.06, 'square', 0.03); break;
+      case 'burst': this.noise(0.14, 0.12, 150, 1400); this.tone(180, 60, 0.14, 'sawtooth', 0.08); break;
+      case 'revive': this.chord([392, 523.3, 659.3], 0.3, 'sine', 0.08, 0.05); break;
+      case 'block': this.tone(900, 700, 0.06, 'square', 0.04); this.noise(0.05, 0.08, 1500, 6000); break;
+      case 'turn': this.tone(196, 196, 0.5, 'triangle', 0.14); this.tone(392, 392, 0.4, 'sine', 0.08, 0.02); this.noise(0.2, 0.06, 300, 1500); break;
+      case 'ready': this.chord([659.3, 880], 0.18, 'sine', 0.1, 0.07); break;
       case 'win': this.chord([392, 493.9, 587.3, 784], 0.45, 'triangle', 0.15, 0.09); break;
       case 'lose': this.tone(196, 98, 0.6, 'sawtooth', 0.15); this.tone(146.8, 73.4, 0.7, 'triangle', 0.14, 0.12); break;
       case 'victory': this.chord([261.6, 329.6, 392, 523.3, 659.3, 784, 1046.5], 0.9, 'triangle', 0.13, 0.11); break;
@@ -234,33 +251,45 @@ export class SynthSound implements Sound {
     }
   }
 
-  shot(era: number, tower: boolean): void {
+  note(step: number): void {
     if (this.ac === null) return;
-    const key = tower ? `tower${era}` : `shot${era}`;
-    // 生成的出手声比合成的长：间隔拉开一点，别糊成一片
-    const sampled = this.samples.has(tower ? 'tower' : `shot${era}`);
-    if (!this.gate(key, tower ? 0.16 : sampled ? 0.13 : 0.085)) return;
-    if (this.sample(tower ? 'tower' : `shot${era}`, tower ? 0.4 : 0.26, 0.9 + Math.random() * 0.2)) return;
-    const g = tower ? 1.5 : 1;
-    if (era <= 1) this.tone(190, 85, 0.07, 'triangle', 0.07 * g);
-    else if (era === 2) { this.tone(540, 260, 0.07, 'triangle', 0.05 * g); this.noise(0.05, 0.03 * g, 1500, 6000); }
-    else if (era === 3) { this.tone(130, 44, 0.2, 'sawtooth', 0.1 * g); this.noise(0.15, 0.1 * g, 80, 1000); }
-    else if (era === 4) { this.tone(230, 62, 0.16, 'square', 0.07 * g); this.noise(0.14, 0.09 * g, 200, 1900); }
-    else { this.tone(1200, 280, 0.11, 'sawtooth', 0.06 * g); this.tone(640, 180, 0.14, 'sine', 0.06 * g); }
+    // 五声音阶一路往上：C D E G A，每五拍高一个八度
+    const scale = [0, 2, 4, 7, 9];
+    const semis = scale[step % 5]! + 12 * Math.floor(step / 5);
+    const f = 261.63 * Math.pow(2, Math.min(36, semis) / 12);
+    this.tone(f, f, 0.34, 'triangle', 0.16);
+    this.tone(f * 2, f * 2, 0.2, 'sine', 0.06, 0.01);
+    this.noise(0.05, 0.05, 2500, 8000);
   }
 
-  strike(era: number): void {
-    if (this.ac === null || !this.gate('strike', 0.2)) return;
-    if (this.sample(`strike${era >= 5 ? 5 : era >= 3 ? 3 : 1}`, 0.9)) return;
-    if (era >= 5) {
-      this.tone(92, 34, 1.3, 'sawtooth', 0.24);
-      this.tone(880, 160, 0.95, 'sine', 0.16);
-      this.noise(1.1, 0.22, 120, 3200);
+  shot(look: number, tower: boolean): void {
+    if (this.ac === null) return;
+    const fire = look === 4 || look === 5;
+    const name = tower ? 'volley' : fire ? 'fire' : 'arrow';
+    // 生成的出手声比合成的长：间隔拉开一点，别糊成一片
+    if (!this.gate(name, tower ? 0.16 : this.samples.has(name) ? 0.13 : 0.085)) return;
+    if (this.sample(name, tower ? 0.36 : 0.24, 0.9 + Math.random() * 0.2)) return;
+    const g = tower ? 1.4 : 1;
+    if (fire) { this.tone(160, 60, 0.2, 'sawtooth', 0.08); this.noise(0.18, 0.1, 100, 1400); }
+    else { this.tone(look === 2 ? 900 : 540, 260, 0.07, 'triangle', 0.05 * g); this.noise(0.05, 0.03 * g, 1500, 6000); }
+  }
+
+  miracle(empire: MiracleKey): void {
+    if (this.ac === null || !this.gate('miracle', 0.2)) return;
+    if (this.sample(`miracle_${empire}`, 0.9)) return;
+    if (empire === 'greece') {
+      this.noise(0.5, 0.26, 200, 7000);
+      this.tone(100, 34, 0.9, 'sawtooth', 0.22);
+    } else if (empire === 'egypt') {
+      this.tone(880, 160, 0.95, 'sine', 0.18);
+      this.tone(92, 34, 1.2, 'sawtooth', 0.2);
+      this.noise(0.9, 0.18, 120, 3200);
+    } else if (empire === 'aztec') {
+      for (let i = 0; i < 4; i++) this.tone(110, 55, 0.3, 'triangle', 0.22, i * 0.16);
+      this.tone(220, 110, 1.0, 'sawtooth', 0.1);
     } else {
-      for (let i = 0; i < 4; i++) {
-        this.tone(160 - i * 15, 42, 0.26, 'sawtooth', 0.16, i * 0.09);
-        this.noise(0.24, 0.15, 90, 1500 + era * 300, i * 0.09);
-      }
+      this.tone(146.8, 196, 0.5, 'sawtooth', 0.16);
+      for (let i = 0; i < 6; i++) this.noise(0.06, 0.1, 1500, 7000, 0.2 + i * 0.05);
     }
   }
 

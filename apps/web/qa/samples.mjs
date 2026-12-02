@@ -7,11 +7,11 @@ try {
   await q.open('fresh=1&seed=7');
   await q.click('btn-start', 1200);
   const s = await q.state();
-  const empty = s.run.hexes.findIndex((h, i) => i > 0 && h.unlocked && h.district === null && h.buildable);
+  const empty = s.run.hexes.findIndex((h, i) => i > 0 && h.unlocked && h.card === null && h.buildable);
   await q.clickHex(empty, 500);
   await q.cheat('grow', 6);
   await q.key('Space', 6000);
-  await q.cheat('strikeReady');
+  await q.cheat('miracleReady');
   await q.key('Space', 1500);
   await q.cheat('win');
   await q.waitFor(() => window.__game.state().screen === 'report', 30000);

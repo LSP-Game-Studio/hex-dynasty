@@ -148,7 +148,7 @@ function title(h: HudHost): UiNode[] {
       row({ layout: { gap: 14, justify: 'center' } }, docs),
       gap(2),
       row({ layout: { gap: 8, align: 'center', justify: 'center' } }, [T('难度', 14, C.inkSoft), ...tiers]),
-      T(`三个对手的城各有 ${TUNE.walls} 道墙，一年打一仗。十二场全胜就统一；输三场就亡国。赢下当前最高的一档，解锁下一档。`, 13, C.inkDim),
+      T(`三个对手的城各有 ${TUNE.walls} 道墙，一年打一仗。十二场全胜就统一；输三场就亡国。赢下当前最高的一档，解锁下一档。`, 13.5, C.inkSoft),
       gap(2),
       row({ layout: { gap: 12, justify: 'center' } }, [
         ...(m.run !== null ? [button('btn-continue', `继续上一局`, () => h.act('continue'), { kind: 'good', w: 200, h: 54, sub: `${DOCTRINE[m.run.doctrine].short} · 第 ${m.run.year} 年 · ${m.run.wins} 胜` })] : []),
@@ -213,7 +213,7 @@ function hexPanel(h: HudHost, run: Run, ev: Eval): UiNode | null {
   const kids: UiNode[] = [row({ layout: { gap: 8, align: 'center' } }, [tag(TERRAIN[hex.terrain].name, TERRAIN_UI[hex.terrain], 12), T(TERRAIN[hex.terrain].tip, 12, C.inkSoft, 400, { layout: { grow: 1, shrink: 1 } })])];
   if (!hex.unlocked) {
     const c = expandCost(run);
-    kids.push(T('这一段外圈还没开。扩地一次开相连的三格。', 13, C.inkSoft));
+    kids.push(T('这一段外圈还没开。扩地一次开相连的三格——内圈六格凑不出三角，每个三角都要用到一格外圈。', 13, C.inkSoft));
     if (c !== null) kids.push(button('btn-expand', `扩地：开这一段`, () => h.act('expand', arcOf(i)), { kind: 'primary', disabled: run.gold < c, sub: `${c} 金币` }));
   } else if (hex.district === null) {
     kids.push(T(TERRAIN[hex.terrain].buildable ? (h.moving >= 0 ? '点一下把建筑搬到这里。' : '空地。选一张手牌，点这里放下。') : '山岭上不能建，但它帮着旁边的学院和箭塔。', 13, C.inkSoft));
@@ -309,7 +309,7 @@ function battleHud(h: HudHost, run: Run, b: Battle): UiNode[] {
     panel({ layout: { width: 760, padding: [10, 14], gap: 6 } }, [
       row({ layout: { justify: 'between', align: 'center' } }, [
         row({ layout: { gap: 6, align: 'center' } }, [T(DOC_ICON[run.doctrine], 15, DOC_UI[run.doctrine], 800), T(`己方 ${h.alive[0]} 人`, 14, C.ink, 700, { id: 'alive-0', wrap: false })]),
-        T(`第 ${run.year} 年 · ${Math.floor(h.battleSeconds)} 秒`, 12.5, C.inkSoft, 400, { wrap: false }),
+        T(`开战 ${Math.floor(h.battleSeconds)} 秒`, 12.5, C.inkSoft, 400, { wrap: false }),
         row({ layout: { gap: 6, align: 'center' } }, [T(`${RIVAL[rv.doctrine].name} ${h.alive[1]} 人`, 14, C.ink, 700, { id: 'alive-1', wrap: false }), T(DOC_ICON[rv.doctrine], 15, DOC_UI[rv.doctrine], 800)]),
       ]),
       bar(h.cells.share, { fill: DOC_UI[run.doctrine], back: [DOC_UI[rv.doctrine][0] * 0.7, DOC_UI[rv.doctrine][1] * 0.7, DOC_UI[rv.doctrine][2] * 0.7, 1], radius: 5, layout: { height: 12 } }),

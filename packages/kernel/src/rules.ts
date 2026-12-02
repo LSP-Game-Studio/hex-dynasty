@@ -238,6 +238,5 @@ export function eraCost(board: Board, doctrine: Doctrine, hex: number): number {
   if (!h.unlocked || h.district === null || h.era >= MAX_ERA) return Infinity;
   let c = TUNE.eraCost[h.era - 1]! * (1 + TUNE.eraCostPerLevel * (h.level - 1));
   if (h.district === 'capital') c *= TUNE.capitalEraCost;
-  if (doctrine === 'tech') c *= TUNE.techDiscount;
   return Math.round(c);
 }

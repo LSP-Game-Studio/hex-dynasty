@@ -154,7 +154,6 @@ export const TUNE = {
   /** 建筑每高一级，推进时代贵这么多（大城改造起来更费劲） */
   eraCostPerLevel: 0.5,
   capitalEraCost: 1.5,
-  techDiscount: 1,
 
   // ── 出兵 ──
   barracksCount: 4,

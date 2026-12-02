@@ -3,69 +3,141 @@
   "images": {
     "capital": {
       "file": "capital.png",
-      "prompt": "Game icon illustration of a walled royal keep with a tall central tower and a large golden banner, a single small building as an isometric miniature diorama standing on a round patch of grass, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
-      "seed": 302,
-      "why": "城堡大、旗子清楚、占满画面；301 的城小一圈"
-    },
-    "barracks": {
-      "file": "barracks.png",
-      "prompt": "Game icon illustration of a military barracks, a long timber hall with red roof, a training yard with wooden dummies and a rack of spears and shields, a red flag, a single small building as an isometric miniature diorama standing on a round patch of grass, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
-      "seed": 302,
-      "why": "木人桩和兵器架看得清；301 的操场是空的"
-    },
-    "forge": {
-      "file": "forge.png",
-      "prompt": "Game icon illustration of a blacksmith forge workshop with a tall brick chimney, a glowing orange furnace opening and an anvil outside, a single small building as an isometric miniature diorama standing on a round patch of grass, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
-      "seed": 302,
-      "why": "炉火和铁砧更大，缩到小图也认得出"
+      "prompt": "Game icon illustration of an ancient royal palace on a stepped stone platform with a tall central tower and golden banners, a single small building as an isometric miniature diorama standing on a round patch of ground, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 301,
+      "why": "主楼高、台阶和旗子清楚；302 的城矮一截、摊得太开"
     },
     "farm": {
       "file": "farm.png",
-      "prompt": "Game icon illustration of a small farm with neat rows of golden wheat, a little red barn and a wooden windmill, a single small building as an isometric miniature diorama standing on a round patch of grass, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
-      "seed": 301,
-      "why": "一排排麦田、红仓、风车三样都清楚"
-    },
-    "academy": {
-      "file": "academy.png",
-      "prompt": "Game icon illustration of a small academy with white marble columns, a blue dome roof and a brass telescope pointing at the sky, a single small building as an isometric miniature diorama standing on a round patch of grass, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
-      "seed": 301,
-      "why": "圆顶和望远镜紧凑，占满画面"
-    },
-    "market": {
-      "file": "market.png",
-      "prompt": "Game icon illustration of a market with three stalls under striped red and yellow awnings, wooden crates and a pile of gold coins, a single small building as an isometric miniature diorama standing on a round patch of grass, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "prompt": "Game icon illustration of a small ancient farm with neat terraced rows of golden wheat, an irrigation canal of blue water and a little mud-brick granary, a single small building as an isometric miniature diorama standing on a round patch of ground, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
       "seed": 302,
-      "why": "条纹棚子大、金币明显"
+      "why": "麦垄和水渠更大，缩到小图也认得出"
+    },
+    "bronze": {
+      "file": "bronze.png",
+      "prompt": "Game icon illustration of an ancient bronze foundry workshop, a clay furnace glowing red-orange, a tall chimney and a bronze anvil with a hammer, a single small building as an isometric miniature diorama standing on a round patch of ground, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 302,
+      "why": "炉口的火和铁砧占得满；301 的杂物多"
+    },
+    "barracks": {
+      "file": "barracks.png",
+      "prompt": "Game icon illustration of an ancient military drill yard with a long barracks hall, a rack of spears and round shields and a tall war banner, a single small building as an isometric miniature diorama standing on a round patch of ground, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 302,
+      "why": "一排矛和圆盾、长营房、大旗三样都清楚"
     },
     "tower": {
       "file": "tower.png",
-      "prompt": "Game icon illustration of a tall round stone watchtower with battlements and a large wooden ballista on top, a single small building as an isometric miniature diorama standing on a round patch of grass, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "prompt": "Game icon illustration of a tall stone and timber watchtower with a large wooden ballista on top, a single small building as an isometric miniature diorama standing on a round patch of ground, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
       "seed": 302,
-      "why": "塔占满画面，顶上的弩炮清楚"
+      "why": "塔身大、占满画面，顶上的弩看得清"
     },
-    "foundry": {
-      "file": "foundry.png",
-      "prompt": "Game icon illustration of a heavy industrial foundry where a giant iron statue of a warrior is being assembled under a gantry crane, a pool of glowing molten metal, a single small building as an isometric miniature diorama standing on a round patch of grass, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+    "altar": {
+      "file": "altar.png",
+      "prompt": "Game icon illustration of an astronomy altar, a ring of standing stone pillars around a floating glowing blue star disc, a single small building as an isometric miniature diorama standing on a round patch of ground, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 302,
+      "why": "一圈石柱更疏朗，中间的星盘是悬着的"
+    },
+    "market": {
+      "file": "market.png",
+      "prompt": "Game icon illustration of an ancient trading house with a gilded dome, colorful merchant tents and piles of gold coins, a single small building as an isometric miniature diorama standing on a round patch of ground, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
       "seed": 301,
-      "why": "正在组装的巨像一眼看得见；302 太杂"
+      "why": "金顶在正中间，彩棚和金币围着；302 的金顶偏小"
     },
-    "hive": {
-      "file": "hive.png",
-      "prompt": "Game icon illustration of a strange organic insect hive mound made of dark red resin with many round holes, a magenta glow from inside, a few large beetles crawling on it, a single small building as an isometric miniature diorama standing on a round patch of grass, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
-      "seed": 302,
-      "why": "孔洞清楚、占满画面"
-    },
-    "reactor": {
-      "file": "reactor.png",
-      "prompt": "Game icon illustration of a futuristic fusion reactor, a white cooling tower beside a glowing cyan energy sphere held in a metal ring, a single small building as an isometric miniature diorama standing on a round patch of grass, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+    "pyramid": {
+      "file": "pyramid.png",
+      "prompt": "Game icon illustration of a golden stepped Egyptian pyramid with a floating glowing capstone shooting a beam of sunlight, a single small building as an isometric miniature diorama standing on a round patch of ground, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
       "seed": 301,
-      "why": "环里的发光球最显眼"
+      "why": "塔尖悬着一块顶、往下打着光：就是规则里那道光"
     },
-    "mint": {
-      "file": "mint.png",
-      "prompt": "Game icon illustration of a treasury mint building with a shining golden dome, a heavy vault door and tall stacks of gold coins in front, a single small building as an isometric miniature diorama standing on a round patch of grass, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+    "obelisk": {
+      "file": "obelisk.png",
+      "prompt": "Game icon illustration of a tall slender Egyptian obelisk carved with hieroglyphs, topped with a glowing blue and gold crystal that splits a ray of light in three, a single small building as an isometric miniature diorama standing on a round patch of ground, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
       "seed": 302,
-      "why": "金顶和金币堆更大"
+      "why": "碑身更大，顶上的蓝晶和铭文都清楚"
+    },
+    "tomb": {
+      "file": "tomb.png",
+      "prompt": "Game icon illustration of a black and gold Egyptian tomb temple guarded by a large black jackal-headed statue, a single small building as an isometric miniature diorama standing on a round patch of ground, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 302,
+      "why": "胡狼坐像大，一眼认得出是谁的陵"
+    },
+    "ark": {
+      "file": "ark.png",
+      "prompt": "Game icon illustration of a gilded scarab-shaped pedestal carrying a golden sphinx statue on a wheeled chariot, a single small building as an isometric miniature diorama standing on a round patch of ground, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 302,
+      "why": "带轮子的金车上卧着狮身像，和战场上的狮身战车对得上；301 没有车"
+    },
+    "jaguar": {
+      "file": "jaguar.png",
+      "prompt": "Game icon illustration of an Aztec warrior camp, a round hut roofed with spotted jaguar pelts and a tall totem pole of green and red feathers, a single small building as an isometric miniature diorama standing on a round patch of ground, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 302,
+      "why": "豹皮顶的圆屋占满画面，头上一撮红绿的羽毛"
+    },
+    "bloodaltar": {
+      "file": "bloodaltar.png",
+      "prompt": "Game icon illustration of a stepped Aztec obsidian altar with a blazing red fire on top and a green and gold feathered serpent coiled around it, a single small building as an isometric miniature diorama standing on a round patch of ground, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 302,
+      "why": "羽蛇更大、盘在阶梯祭坛上，顶上的火清楚"
+    },
+    "obsidian": {
+      "file": "obsidian.png",
+      "prompt": "Game icon illustration of a dark volcanic stone kiln with glowing lava inside, surrounded by sharp purple-black obsidian crystals, a single small building as an isometric miniature diorama standing on a round patch of ground, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 302,
+      "why": "炉口的岩浆和两边的紫黑晶簇更大"
+    },
+    "calendar": {
+      "file": "calendar.png",
+      "prompt": "Game icon illustration of a huge upright round Aztec sun stone calendar disc carved with rings of glyphs, a glowing pointer at its center, a single small building as an isometric miniature diorama standing on a round patch of ground, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 302,
+      "why": "竖着的圆石历带底座，中间一点光；301 的底下一堆碎石"
+    },
+    "beacon": {
+      "file": "beacon.png",
+      "prompt": "Game icon illustration of a square grey brick beacon tower of an ancient Chinese great wall with battlements, a signal fire burning on top and a column of dark red smoke, a single small building as an isometric miniature diorama standing on a round patch of ground, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 302,
+      "why": "方的敌楼带垛口，顶上的火拖着一柱暗红的烟"
+    },
+    "terracotta": {
+      "file": "terracotta.png",
+      "prompt": "Game icon illustration of a red and black ancient Chinese army camp hall with rows of grey terracotta soldier statues standing in formation in front, a single small building as an isometric miniature diorama standing on a round patch of ground, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 301,
+      "why": "俑排得整齐、数量多，后面的殿是红黑的"
+    },
+    "crossbow": {
+      "file": "crossbow.png",
+      "prompt": "Game icon illustration of a wooden platform holding three large ancient bronze repeating crossbow ballistas side by side, a single small building as an isometric miniature diorama standing on a round patch of ground, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 301,
+      "why": "木台上三张床弩并排，轮廓清楚；302 的糊成一团"
+    },
+    "colossus": {
+      "file": "colossus.png",
+      "prompt": "Game icon illustration of a tall wooden casting scaffold around a giant green-bronze statue of an ancient Chinese Qin dynasty warrior with a topknot and lamellar armor holding a long dagger-axe polearm, molten bronze glowing below, a single small building as an isometric miniature diorama standing on a round patch of ground, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 302,
+      "why": "脚手架围着一尊铜绿的秦俑式巨像，手里一杆戈；头一版的提示词出来是欧式铠甲，改了提示词重出的"
+    },
+    "hoplite": {
+      "file": "hoplite.png",
+      "prompt": "Game icon illustration of a round white marble platform with a ring of large golden round shields and long spears, a red banner in the center, a single small building as an isometric miniature diorama standing on a round patch of ground, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 301,
+      "why": "一圈金盾和长矛，中间的红旗大"
+    },
+    "thunder": {
+      "file": "thunder.png",
+      "prompt": "Game icon illustration of a white marble Greek temple with columns, a crackling blue ball of lightning floating above its roof, a single small building as an isometric miniature diorama standing on a round patch of ground, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 302,
+      "why": "屋顶上的闪电更大更亮"
+    },
+    "starring": {
+      "file": "starring.png",
+      "prompt": "Game icon illustration of a tall slender tower of pale bronze with three floating glowing sky-blue rings around it, a single small building as an isometric miniature diorama standing on a round patch of ground, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 302,
+      "why": "三道环套在塔身上，层次清楚"
+    },
+    "menagerie": {
+      "file": "menagerie.png",
+      "prompt": "Game icon illustration of a monster pen made of jagged rock pillars and iron chains, a green multi-headed hydra serpent looking out, a single small building as an isometric miniature diorama standing on a round patch of ground, chunky low-poly toy style with hand-painted flat colors, warm sunlight from the upper left, soft shadow, centered, filling most of the frame, plain dark navy blue background, no text, no letters, no border, no people",
+      "seed": 302,
+      "why": "几个蛇头更大，岩柱和铁链围着"
     }
   }
 }

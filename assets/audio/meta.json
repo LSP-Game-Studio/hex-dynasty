@@ -193,122 +193,6 @@
         }
       ]
     },
-    "triangle": {
-      "kind": "soft",
-      "prompt": "A bright magical chime swell, three small bells ringing upward in harmony with a warm shimmer, rewarding, short, no melody, no voice, no drums. Length: 2.5 seconds",
-      "seconds": 2.5,
-      "model": "stable_audio_3_medium（8 步 lcm，cfg 1），存成 Opus 128k",
-      "picked": [
-        {
-          "file": "triangle.ogg",
-          "seed": 103,
-          "why": "均方根 -25.9 dB，前面空 0 毫秒，240 毫秒到峰值",
-          "readings": {
-            "seconds": 2.5077708333333333,
-            "peak": 0.3500279188156128,
-            "rmsDb": -25.88266416628263,
-            "clip": 0,
-            "leadMs": 0,
-            "attackMs": 240,
-            "tailMs": 1240,
-            "floorDb": -75.84067408996046,
-            "steadiness": 1.194364378042954,
-            "centroid": 2301.9316351653683,
-            "bands": [
-              0,
-              0,
-              52,
-              45,
-              2
-            ]
-          }
-        }
-      ],
-      "rejected": [
-        {
-          "seed": 105,
-          "score": 1,
-          "attackMs": 450,
-          "steadiness": 1.26
-        },
-        {
-          "seed": 102,
-          "score": 2.8,
-          "attackMs": 540,
-          "steadiness": 1.1
-        },
-        {
-          "seed": 104,
-          "score": 3,
-          "attackMs": 550,
-          "steadiness": 1.06
-        },
-        {
-          "seed": 101,
-          "score": 5.8,
-          "attackMs": 690,
-          "steadiness": 1.09
-        }
-      ]
-    },
-    "eraup": {
-      "kind": "soft",
-      "prompt": "A short triumphant brass fanfare swell with a rising shimmer and one deep drum hit at the start, grand and bright, no voice, no long melody. Length: 3 seconds",
-      "seconds": 3,
-      "model": "stable_audio_3_medium（8 步 lcm，cfg 1），存成 Opus 128k",
-      "picked": [
-        {
-          "file": "eraup.ogg",
-          "seed": 105,
-          "why": "均方根 -22.8 dB，前面空 0 毫秒，260 毫秒到峰值",
-          "readings": {
-            "seconds": 2.972166666666667,
-            "peak": 0.4996300935745239,
-            "rmsDb": -22.78390576960441,
-            "clip": 0,
-            "leadMs": 0,
-            "attackMs": 260,
-            "tailMs": 1710,
-            "floorDb": -79.19073691615904,
-            "steadiness": 1.059898063464595,
-            "centroid": 768.7570937028482,
-            "bands": [
-              24,
-              39,
-              29,
-              7,
-              2
-            ]
-          }
-        }
-      ],
-      "rejected": [
-        {
-          "seed": 103,
-          "score": 0.5,
-          "attackMs": 320,
-          "steadiness": 1.33
-        },
-        {
-          "seed": 101,
-          "score": 4,
-          "attackMs": 600,
-          "steadiness": 1.23
-        },
-        {
-          "seed": 104,
-          "score": 8.3,
-          "attackMs": 790,
-          "steadiness": 1.11
-        },
-        {
-          "seed": 102,
-          "score": 9.4,
-          "attackMs": 870,
-          "steadiness": 1.14
-        }
-      ]
-    },
     "expand": {
       "kind": "soft",
       "prompt": "Heavy stone slabs grinding and sliding into place, low rumble ending with one solid thud, close microphone, dry, no music, no voice, no reverb. Length: 2.5 seconds",
@@ -483,462 +367,6 @@
         }
       ]
     },
-    "shot1": {
-      "kind": "hit",
-      "prompt": "A wooden club hitting a hide shield, one dull heavy thwack, short, close microphone, dry, no music, no voice, no reverb. Length: 1 second",
-      "seconds": 1,
-      "model": "stable_audio_3_medium（8 步 lcm，cfg 1），存成 Opus 128k",
-      "picked": [
-        {
-          "file": "shot1_1.ogg",
-          "seed": 101,
-          "why": "起音 0 毫秒（从出声到峰值），峰值后 140 毫秒掉到 −40 dB；前面空 0 毫秒（游戏里跳过）",
-          "readings": {
-            "seconds": 1.0216875,
-            "peak": 0.38873058557510376,
-            "rmsDb": -35.648642740362206,
-            "clip": 0,
-            "leadMs": 0,
-            "attackMs": 0,
-            "tailMs": 140,
-            "floorDb": -77.0120782901304,
-            "steadiness": 5.092867224876939,
-            "centroid": 723.2111052731615,
-            "bands": [
-              8,
-              55,
-              28,
-              9,
-              1
-            ]
-          }
-        },
-        {
-          "file": "shot1_2.ogg",
-          "seed": 105,
-          "why": "起音 0 毫秒（从出声到峰值），峰值后 160 毫秒掉到 −40 dB；前面空 0 毫秒（游戏里跳过）",
-          "readings": {
-            "seconds": 1.0216875,
-            "peak": 0.5458496809005737,
-            "rmsDb": -35.967883438603835,
-            "clip": 0,
-            "leadMs": 0,
-            "attackMs": 0,
-            "tailMs": 160,
-            "floorDb": -77.28003138908858,
-            "steadiness": 4.440949369383946,
-            "centroid": 755.3849406980835,
-            "bands": [
-              13,
-              49,
-              29,
-              6,
-              2
-            ]
-          }
-        }
-      ],
-      "rejected": [
-        {
-          "seed": 102,
-          "score": 10,
-          "attackMs": 10,
-          "steadiness": 5.07
-        },
-        {
-          "seed": 104,
-          "score": 10,
-          "attackMs": 10,
-          "steadiness": 4.62
-        },
-        {
-          "seed": 103,
-          "score": 14,
-          "attackMs": 10,
-          "steadiness": 5.12
-        }
-      ]
-    },
-    "shot2": {
-      "kind": "hit",
-      "prompt": "A bow string released and an arrow flying past, one sharp twang with a short whoosh, close microphone, dry, no music, no voice, no reverb. Length: 1 second",
-      "seconds": 1,
-      "model": "stable_audio_3_medium（8 步 lcm，cfg 1），存成 Opus 128k",
-      "picked": [
-        {
-          "file": "shot2_1.ogg",
-          "seed": 103,
-          "why": "起音 50 毫秒（从出声到峰值），峰值后 380 毫秒掉到 −40 dB；前面空 30 毫秒（游戏里跳过）",
-          "readings": {
-            "seconds": 1.0216875,
-            "peak": 0.21462325751781464,
-            "rmsDb": -35.62450065568662,
-            "clip": 0,
-            "leadMs": 30,
-            "attackMs": 50,
-            "tailMs": 380,
-            "floorDb": -71.38034462861835,
-            "steadiness": 2.027073075137718,
-            "centroid": 1325.4643983001924,
-            "bands": [
-              0,
-              28,
-              43,
-              28,
-              0
-            ]
-          }
-        },
-        {
-          "file": "shot2_2.ogg",
-          "seed": 101,
-          "why": "起音 50 毫秒（从出声到峰值），峰值后 310 毫秒掉到 −40 dB；前面空 40 毫秒（游戏里跳过）",
-          "readings": {
-            "seconds": 1.0216875,
-            "peak": 0.21105772256851196,
-            "rmsDb": -37.139438888438,
-            "clip": 0,
-            "leadMs": 40,
-            "attackMs": 50,
-            "tailMs": 310,
-            "floorDb": -71.52752936821409,
-            "steadiness": 2.191095290424378,
-            "centroid": 1390.949748794952,
-            "bands": [
-              5,
-              19,
-              50,
-              24,
-              1
-            ]
-          }
-        }
-      ],
-      "rejected": [
-        {
-          "seed": 102,
-          "score": 52,
-          "attackMs": 50,
-          "steadiness": 2.2
-        },
-        {
-          "seed": 104,
-          "score": 62,
-          "attackMs": 60,
-          "steadiness": 2.71
-        },
-        {
-          "seed": 105,
-          "score": 151,
-          "attackMs": 150,
-          "steadiness": 2.18
-        }
-      ]
-    },
-    "shot3": {
-      "kind": "hit",
-      "prompt": "One black powder musket shot outdoors, a sharp crack with a short boom, single shot, no echo tail, no voice, no music. Length: 1.5 seconds",
-      "seconds": 1.5,
-      "model": "stable_audio_3_medium（8 步 lcm，cfg 1），存成 Opus 128k",
-      "picked": [
-        {
-          "file": "shot3_1.ogg",
-          "seed": 101,
-          "why": "起音 10 毫秒（从出声到峰值），峰值后 230 毫秒掉到 −40 dB；前面空 10 毫秒（游戏里跳过）",
-          "readings": {
-            "seconds": 1.4860833333333334,
-            "peak": 0.5952788591384888,
-            "rmsDb": -30.28276611494882,
-            "clip": 0,
-            "leadMs": 10,
-            "attackMs": 10,
-            "tailMs": 230,
-            "floorDb": -83.26285510944155,
-            "steadiness": 4.509149538354398,
-            "centroid": 659.0424109676732,
-            "bands": [
-              75,
-              5,
-              9,
-              10,
-              2
-            ]
-          }
-        },
-        {
-          "file": "shot3_2.ogg",
-          "seed": 102,
-          "why": "起音 10 毫秒（从出声到峰值），峰值后 280 毫秒掉到 −40 dB；前面空 10 毫秒（游戏里跳过）",
-          "readings": {
-            "seconds": 1.4860833333333334,
-            "peak": 0.6452069282531738,
-            "rmsDb": -30.499113218745542,
-            "clip": 0,
-            "leadMs": 10,
-            "attackMs": 10,
-            "tailMs": 280,
-            "floorDb": -83.47016702027017,
-            "steadiness": 4.047211106824038,
-            "centroid": 566.2929949936424,
-            "bands": [
-              76,
-              6,
-              9,
-              7,
-              2
-            ]
-          }
-        }
-      ],
-      "rejected": [
-        {
-          "seed": 105,
-          "score": 11,
-          "attackMs": 10,
-          "steadiness": 4.76
-        },
-        {
-          "seed": 104,
-          "score": 12,
-          "attackMs": 10,
-          "steadiness": 4.83
-        },
-        {
-          "seed": 103,
-          "score": 122.5,
-          "attackMs": 120,
-          "steadiness": 4.01
-        }
-      ]
-    },
-    "shot4": {
-      "kind": "hit",
-      "prompt": "One tank cannon firing outdoors, a deep punchy boom with a sharp crack at the start, single shot, short tail, no voice, no music. Length: 1.5 seconds",
-      "seconds": 1.5,
-      "model": "stable_audio_3_medium（8 步 lcm，cfg 1），存成 Opus 128k",
-      "picked": [
-        {
-          "file": "shot4_1.ogg",
-          "seed": 103,
-          "why": "起音 0 毫秒（从出声到峰值），峰值后 600 毫秒掉到 −40 dB；前面空 30 毫秒（游戏里跳过）",
-          "readings": {
-            "seconds": 1.4860833333333334,
-            "peak": 0.3527592420578003,
-            "rmsDb": -28.408647195899604,
-            "clip": 0,
-            "leadMs": 30,
-            "attackMs": 0,
-            "tailMs": 600,
-            "floorDb": -78.15863512528077,
-            "steadiness": 1.9217332069870023,
-            "centroid": 212.0073664526415,
-            "bands": [
-              52,
-              44,
-              3,
-              1,
-              0
-            ]
-          }
-        },
-        {
-          "file": "shot4_2.ogg",
-          "seed": 101,
-          "why": "起音 10 毫秒（从出声到峰值），峰值后 560 毫秒掉到 −40 dB；前面空 0 毫秒（游戏里跳过）",
-          "readings": {
-            "seconds": 1.4860833333333334,
-            "peak": 0.47387146949768066,
-            "rmsDb": -27.2017890149884,
-            "clip": 0,
-            "leadMs": 0,
-            "attackMs": 10,
-            "tailMs": 560,
-            "floorDb": -83.83520029896884,
-            "steadiness": 2.0438576623049562,
-            "centroid": 227.1159705759331,
-            "bands": [
-              63,
-              31,
-              4,
-              2,
-              0
-            ]
-          }
-        }
-      ],
-      "rejected": [
-        {
-          "seed": 105,
-          "score": 11,
-          "attackMs": 10,
-          "steadiness": 1.72
-        },
-        {
-          "seed": 102,
-          "score": 11.5,
-          "attackMs": 10,
-          "steadiness": 1.83
-        },
-        {
-          "seed": 104,
-          "score": 11.5,
-          "attackMs": 10,
-          "steadiness": 2.15
-        }
-      ]
-    },
-    "shot5": {
-      "kind": "hit",
-      "prompt": "One science fiction energy blaster shot, a short bright electric zap with a falling pitch, clean, single shot, no voice, no music. Length: 1 second",
-      "seconds": 1,
-      "model": "stable_audio_3_medium（8 步 lcm，cfg 1），存成 Opus 128k",
-      "picked": [
-        {
-          "file": "shot5_1.ogg",
-          "seed": 103,
-          "why": "起音 20 毫秒（从出声到峰值），峰值后 490 毫秒掉到 −40 dB；前面空 0 毫秒（游戏里跳过）",
-          "readings": {
-            "seconds": 1.0216875,
-            "peak": 0.19156977534294128,
-            "rmsDb": -35.00123803146679,
-            "clip": 0,
-            "leadMs": 0,
-            "attackMs": 20,
-            "tailMs": 490,
-            "floorDb": -66.68745958431111,
-            "steadiness": 1.8158063114080638,
-            "centroid": 6506.331154170329,
-            "bands": [
-              0,
-              0,
-              5,
-              46,
-              49
-            ]
-          }
-        },
-        {
-          "file": "shot5_2.ogg",
-          "seed": 105,
-          "why": "起音 40 毫秒（从出声到峰值），峰值后 160 毫秒掉到 −40 dB；前面空 0 毫秒（游戏里跳过）",
-          "readings": {
-            "seconds": 1.0216875,
-            "peak": 0.25042128562927246,
-            "rmsDb": -35.20607768771288,
-            "clip": 0,
-            "leadMs": 0,
-            "attackMs": 40,
-            "tailMs": 160,
-            "floorDb": -74.01302643283033,
-            "steadiness": 2.422479534257732,
-            "centroid": 5300.762312798609,
-            "bands": [
-              0,
-              2,
-              6,
-              64,
-              29
-            ]
-          }
-        }
-      ],
-      "rejected": [
-        {
-          "seed": 102,
-          "score": 60,
-          "attackMs": 60,
-          "steadiness": 2.21
-        },
-        {
-          "seed": 104,
-          "score": 60,
-          "attackMs": 60,
-          "steadiness": 2.14
-        },
-        {
-          "seed": 101,
-          "score": 120,
-          "attackMs": 120,
-          "steadiness": 2.13
-        }
-      ]
-    },
-    "tower": {
-      "kind": "hit",
-      "prompt": "A large siege catapult releasing, a heavy wooden thump and creak followed by a whoosh, single shot, outdoors, no voice, no music. Length: 1.5 seconds",
-      "seconds": 1.5,
-      "model": "stable_audio_3_medium（8 步 lcm，cfg 1），存成 Opus 128k",
-      "picked": [
-        {
-          "file": "tower_1.ogg",
-          "seed": 104,
-          "why": "起音 130 毫秒（从出声到峰值），峰值后 460 毫秒掉到 −40 dB；前面空 30 毫秒（游戏里跳过）",
-          "readings": {
-            "seconds": 1.4860833333333334,
-            "peak": 0.20709127187728882,
-            "rmsDb": -32.15902947590401,
-            "clip": 0,
-            "leadMs": 30,
-            "attackMs": 130,
-            "tailMs": 460,
-            "floorDb": -74.38774607558878,
-            "steadiness": 1.6170995466827984,
-            "centroid": 728.7648646789326,
-            "bands": [
-              53,
-              14,
-              23,
-              9,
-              0
-            ]
-          }
-        },
-        {
-          "file": "tower_2.ogg",
-          "seed": 105,
-          "why": "起音 280 毫秒（从出声到峰值），峰值后 340 毫秒掉到 −40 dB；前面空 30 毫秒（游戏里跳过）",
-          "readings": {
-            "seconds": 1.4860833333333334,
-            "peak": 0.26893308758735657,
-            "rmsDb": -34.35514759457873,
-            "clip": 0,
-            "leadMs": 30,
-            "attackMs": 280,
-            "tailMs": 340,
-            "floorDb": -74.36492028317927,
-            "steadiness": 1.883542196299661,
-            "centroid": 1174.279224133794,
-            "bands": [
-              19,
-              20,
-              41,
-              18,
-              1
-            ]
-          }
-        }
-      ],
-      "rejected": [
-        {
-          "seed": 102,
-          "score": 321.5,
-          "attackMs": 320,
-          "steadiness": 2.11
-        },
-        {
-          "seed": 103,
-          "score": 321.5,
-          "attackMs": 320,
-          "steadiness": 1.75
-        },
-        {
-          "seed": 101,
-          "score": 332.5,
-          "attackMs": 330,
-          "steadiness": 1.93
-        }
-      ]
-    },
     "heavy": {
       "kind": "hit",
       "prompt": "A giant stone fist slamming into the ground, one massive deep impact thud with crumbling debris, close microphone, dry, no music, no voice, no reverb. Length: 1 second",
@@ -1012,232 +440,6 @@
           "score": 204,
           "attackMs": 200,
           "steadiness": 1.43
-        }
-      ]
-    },
-    "strike1": {
-      "kind": "soft",
-      "prompt": "A volley of large boulders crashing into the ground one after another, several heavy stone impacts and rolling rubble, outdoors, no voice, no music. Length: 3 seconds",
-      "seconds": 3,
-      "model": "stable_audio_3_medium（8 步 lcm，cfg 1），存成 Opus 128k",
-      "picked": [
-        {
-          "file": "strike1.ogg",
-          "seed": 103,
-          "why": "均方根 -35.0 dB，前面空 0 毫秒，10 毫秒到峰值",
-          "readings": {
-            "seconds": 2.972166666666667,
-            "peak": 0.44048988819122314,
-            "rmsDb": -34.954201245356856,
-            "clip": 0,
-            "leadMs": 0,
-            "attackMs": 10,
-            "tailMs": 190,
-            "floorDb": -80.377410366932,
-            "steadiness": 3.0821062823847654,
-            "centroid": 574.6035566743292,
-            "bands": [
-              0,
-              76,
-              21,
-              2,
-              0
-            ]
-          }
-        }
-      ],
-      "rejected": [
-        {
-          "seed": 105,
-          "score": 0,
-          "attackMs": 0,
-          "steadiness": 2.9
-        },
-        {
-          "seed": 102,
-          "score": 0.5,
-          "attackMs": 230,
-          "steadiness": 2.94
-        },
-        {
-          "seed": 104,
-          "score": 0.5,
-          "attackMs": 170,
-          "steadiness": 2.73
-        },
-        {
-          "seed": 101,
-          "score": 0.7,
-          "attackMs": 410,
-          "steadiness": 3.6
-        }
-      ]
-    },
-    "strike3": {
-      "kind": "soft",
-      "prompt": "An artillery barrage landing, four quick powerful explosions in a row with falling dirt, outdoors, no voice, no music. Length: 3 seconds",
-      "seconds": 3,
-      "model": "stable_audio_3_medium（8 步 lcm，cfg 1），存成 Opus 128k",
-      "picked": [
-        {
-          "file": "strike3.ogg",
-          "seed": 101,
-          "why": "均方根 -32.1 dB，前面空 10 毫秒，410 毫秒到峰值",
-          "readings": {
-            "seconds": 2.972166666666667,
-            "peak": 0.402351438999176,
-            "rmsDb": -32.14714185218822,
-            "clip": 0,
-            "leadMs": 10,
-            "attackMs": 410,
-            "tailMs": 1000,
-            "floorDb": -79.0644038897735,
-            "steadiness": 2.4005229034921225,
-            "centroid": 353.87108409818853,
-            "bands": [
-              25,
-              58,
-              16,
-              2,
-              0
-            ]
-          }
-        }
-      ],
-      "rejected": [
-        {
-          "seed": 105,
-          "score": 2.8,
-          "attackMs": 540,
-          "steadiness": 2.48
-        },
-        {
-          "seed": 102,
-          "score": 2.9,
-          "attackMs": 520,
-          "steadiness": 2.25
-        },
-        {
-          "seed": 103,
-          "score": 7.4,
-          "attackMs": 720,
-          "steadiness": 2.42
-        },
-        {
-          "seed": 104,
-          "score": 8.2,
-          "attackMs": 810,
-          "steadiness": 2.43
-        }
-      ]
-    },
-    "strike5": {
-      "kind": "soft",
-      "prompt": "A giant orbital energy beam striking the ground, a rising electric whine then one enormous sustained roaring blast with crackling energy, science fiction, no voice, no music. Length: 3 seconds",
-      "seconds": 3,
-      "model": "stable_audio_3_medium（8 步 lcm，cfg 1），存成 Opus 128k",
-      "picked": [
-        {
-          "file": "strike5.ogg",
-          "seed": 104,
-          "why": "均方根 -24.8 dB，前面空 0 毫秒，20 毫秒到峰值",
-          "readings": {
-            "seconds": 2.972166666666667,
-            "peak": 0.31074362993240356,
-            "rmsDb": -24.809043107100564,
-            "clip": 0,
-            "leadMs": 0,
-            "attackMs": 20,
-            "tailMs": 1970,
-            "floorDb": -77.58497006700885,
-            "steadiness": 0.813899148154464,
-            "centroid": 100.24118552839201,
-            "bands": [
-              82,
-              18,
-              0,
-              0,
-              0
-            ]
-          }
-        }
-      ],
-      "rejected": [
-        {
-          "seed": 101,
-          "score": 3.6,
-          "attackMs": 580,
-          "steadiness": 0.81
-        },
-        {
-          "seed": 105,
-          "score": 4.2,
-          "attackMs": 610,
-          "steadiness": 0.97
-        },
-        {
-          "seed": 103,
-          "score": 14.3,
-          "attackMs": 1040,
-          "steadiness": 0.89
-        },
-        {
-          "seed": 102,
-          "score": 21.6,
-          "attackMs": 1480,
-          "steadiness": 1.09
-        }
-      ]
-    },
-    "merc": {
-      "kind": "soft",
-      "prompt": "A heavy purse of gold coins tossed onto a wooden table, one thump and a rich jingle of coins, close microphone, dry, no music, no voice, no reverb. Length: 2 seconds",
-      "seconds": 2,
-      "model": "stable_audio_3_medium（8 步 lcm，cfg 1），存成 Opus 128k",
-      "picked": [
-        {
-          "file": "merc.ogg",
-          "seed": 102,
-          "why": "均方根 -38.8 dB，前面空 210 毫秒，70 毫秒到峰值",
-          "readings": {
-            "seconds": 2.043375,
-            "peak": 0.25951701402664185,
-            "rmsDb": -38.84250922361333,
-            "clip": 0,
-            "leadMs": 210,
-            "attackMs": 70,
-            "tailMs": 650,
-            "floorDb": -71.90738187914744,
-            "steadiness": 2.0809766879814875,
-            "centroid": 11134.394224582546,
-            "bands": [
-              0,
-              0,
-              9,
-              11,
-              80
-            ]
-          }
-        }
-      ],
-      "rejected": [
-        {
-          "seed": 104,
-          "score": 23.7,
-          "attackMs": 1260,
-          "steadiness": 2.24
-        },
-        {
-          "seed": 101,
-          "score": 103,
-          "attackMs": 350,
-          "steadiness": 1.85
-        },
-        {
-          "seed": 103,
-          "score": 121.5,
-          "attackMs": 380,
-          "steadiness": 3.07
         }
       ]
     },
@@ -1348,6 +550,716 @@
           "score": 0.5,
           "attackMs": 240,
           "steadiness": 1.54
+        }
+      ]
+    },
+    "chain": {
+      "kind": "soft",
+      "prompt": "A bright magical chime swell, three small bells ringing upward in harmony with a warm shimmer, rewarding, short, no melody, no voice, no drums. Length: 2.5 seconds",
+      "seconds": 2.5,
+      "model": "stable_audio_3_medium（8 步 lcm，cfg 1），存成 Opus 128k",
+      "picked": [
+        {
+          "file": "chain.ogg",
+          "seed": 103,
+          "why": "均方根 -25.9 dB，前面空 0 毫秒，240 毫秒到峰值",
+          "readings": {
+            "seconds": 2.5077708333333333,
+            "peak": 0.3500279188156128,
+            "rmsDb": -25.88266416628263,
+            "clip": 0,
+            "leadMs": 0,
+            "attackMs": 240,
+            "tailMs": 1240,
+            "floorDb": -75.84067408996046,
+            "steadiness": 1.194364378042954,
+            "centroid": 2301.9316351653683,
+            "bands": [
+              0,
+              0,
+              52,
+              45,
+              2
+            ]
+          }
+        }
+      ],
+      "rejected": [
+        {
+          "seed": 105,
+          "score": 1,
+          "attackMs": 450,
+          "steadiness": 1.26
+        },
+        {
+          "seed": 102,
+          "score": 2.8,
+          "attackMs": 540,
+          "steadiness": 1.1
+        },
+        {
+          "seed": 104,
+          "score": 3,
+          "attackMs": 550,
+          "steadiness": 1.06
+        },
+        {
+          "seed": 101,
+          "score": 5.8,
+          "attackMs": 690,
+          "steadiness": 1.09
+        }
+      ]
+    },
+    "ascend": {
+      "kind": "soft",
+      "prompt": "A short triumphant brass fanfare swell with a rising shimmer and one deep drum hit at the start, grand and bright, no voice, no long melody. Length: 3 seconds",
+      "seconds": 3,
+      "model": "stable_audio_3_medium（8 步 lcm，cfg 1），存成 Opus 128k",
+      "picked": [
+        {
+          "file": "ascend.ogg",
+          "seed": 105,
+          "why": "均方根 -22.8 dB，前面空 0 毫秒，260 毫秒到峰值",
+          "readings": {
+            "seconds": 2.972166666666667,
+            "peak": 0.4996300935745239,
+            "rmsDb": -22.78390576960441,
+            "clip": 0,
+            "leadMs": 0,
+            "attackMs": 260,
+            "tailMs": 1710,
+            "floorDb": -79.19073691615904,
+            "steadiness": 1.059898063464595,
+            "centroid": 768.7570937028482,
+            "bands": [
+              24,
+              39,
+              29,
+              7,
+              2
+            ]
+          }
+        }
+      ],
+      "rejected": [
+        {
+          "seed": 103,
+          "score": 0.5,
+          "attackMs": 320,
+          "steadiness": 1.33
+        },
+        {
+          "seed": 101,
+          "score": 4,
+          "attackMs": 600,
+          "steadiness": 1.23
+        },
+        {
+          "seed": 104,
+          "score": 8.3,
+          "attackMs": 790,
+          "steadiness": 1.11
+        },
+        {
+          "seed": 102,
+          "score": 9.4,
+          "attackMs": 870,
+          "steadiness": 1.14
+        }
+      ]
+    },
+    "arrow": {
+      "kind": "hit",
+      "prompt": "A bow string released and an arrow flying past, one sharp twang with a short whoosh, close microphone, dry, no music, no voice, no reverb. Length: 1 second",
+      "seconds": 1,
+      "model": "stable_audio_3_medium（8 步 lcm，cfg 1），存成 Opus 128k",
+      "picked": [
+        {
+          "file": "arrow_1.ogg",
+          "seed": 103,
+          "why": "起音 50 毫秒（从出声到峰值），峰值后 380 毫秒掉到 −40 dB；前面空 30 毫秒（游戏里跳过）",
+          "readings": {
+            "seconds": 1.0216875,
+            "peak": 0.21462325751781464,
+            "rmsDb": -35.62450065568662,
+            "clip": 0,
+            "leadMs": 30,
+            "attackMs": 50,
+            "tailMs": 380,
+            "floorDb": -71.38034462861835,
+            "steadiness": 2.027073075137718,
+            "centroid": 1325.4643983001924,
+            "bands": [
+              0,
+              28,
+              43,
+              28,
+              0
+            ]
+          }
+        },
+        {
+          "file": "arrow_2.ogg",
+          "seed": 101,
+          "why": "起音 50 毫秒（从出声到峰值），峰值后 310 毫秒掉到 −40 dB；前面空 40 毫秒（游戏里跳过）",
+          "readings": {
+            "seconds": 1.0216875,
+            "peak": 0.21105772256851196,
+            "rmsDb": -37.139438888438,
+            "clip": 0,
+            "leadMs": 40,
+            "attackMs": 50,
+            "tailMs": 310,
+            "floorDb": -71.52752936821409,
+            "steadiness": 2.191095290424378,
+            "centroid": 1390.949748794952,
+            "bands": [
+              5,
+              19,
+              50,
+              24,
+              1
+            ]
+          }
+        }
+      ],
+      "rejected": [
+        {
+          "seed": 102,
+          "score": 52,
+          "attackMs": 50,
+          "steadiness": 2.2
+        },
+        {
+          "seed": 104,
+          "score": 62,
+          "attackMs": 60,
+          "steadiness": 2.71
+        },
+        {
+          "seed": 105,
+          "score": 151,
+          "attackMs": 150,
+          "steadiness": 2.18
+        }
+      ]
+    },
+    "volley": {
+      "kind": "hit",
+      "prompt": "A large siege catapult releasing, a heavy wooden thump and creak followed by a whoosh, single shot, outdoors, no voice, no music. Length: 1.5 seconds",
+      "seconds": 1.5,
+      "model": "stable_audio_3_medium（8 步 lcm，cfg 1），存成 Opus 128k",
+      "picked": [
+        {
+          "file": "volley_1.ogg",
+          "seed": 104,
+          "why": "起音 130 毫秒（从出声到峰值），峰值后 460 毫秒掉到 −40 dB；前面空 30 毫秒（游戏里跳过）",
+          "readings": {
+            "seconds": 1.4860833333333334,
+            "peak": 0.20709127187728882,
+            "rmsDb": -32.15902947590401,
+            "clip": 0,
+            "leadMs": 30,
+            "attackMs": 130,
+            "tailMs": 460,
+            "floorDb": -74.38774607558878,
+            "steadiness": 1.6170995466827984,
+            "centroid": 728.7648646789326,
+            "bands": [
+              53,
+              14,
+              23,
+              9,
+              0
+            ]
+          }
+        },
+        {
+          "file": "volley_2.ogg",
+          "seed": 105,
+          "why": "起音 280 毫秒（从出声到峰值），峰值后 340 毫秒掉到 −40 dB；前面空 30 毫秒（游戏里跳过）",
+          "readings": {
+            "seconds": 1.4860833333333334,
+            "peak": 0.26893308758735657,
+            "rmsDb": -34.35514759457873,
+            "clip": 0,
+            "leadMs": 30,
+            "attackMs": 280,
+            "tailMs": 340,
+            "floorDb": -74.36492028317927,
+            "steadiness": 1.883542196299661,
+            "centroid": 1174.279224133794,
+            "bands": [
+              19,
+              20,
+              41,
+              18,
+              1
+            ]
+          }
+        }
+      ],
+      "rejected": [
+        {
+          "seed": 102,
+          "score": 321.5,
+          "attackMs": 320,
+          "steadiness": 2.11
+        },
+        {
+          "seed": 103,
+          "score": 321.5,
+          "attackMs": 320,
+          "steadiness": 1.75
+        },
+        {
+          "seed": 101,
+          "score": 332.5,
+          "attackMs": 330,
+          "steadiness": 1.93
+        }
+      ]
+    },
+    "miracle_egypt": {
+      "kind": "soft",
+      "prompt": "A giant orbital energy beam striking the ground, a rising electric whine then one enormous sustained roaring blast with crackling energy, science fiction, no voice, no music. Length: 3 seconds",
+      "seconds": 3,
+      "model": "stable_audio_3_medium（8 步 lcm，cfg 1），存成 Opus 128k",
+      "picked": [
+        {
+          "file": "miracle_egypt.ogg",
+          "seed": 104,
+          "why": "均方根 -24.8 dB，前面空 0 毫秒，20 毫秒到峰值",
+          "readings": {
+            "seconds": 2.972166666666667,
+            "peak": 0.31074362993240356,
+            "rmsDb": -24.809043107100564,
+            "clip": 0,
+            "leadMs": 0,
+            "attackMs": 20,
+            "tailMs": 1970,
+            "floorDb": -77.58497006700885,
+            "steadiness": 0.813899148154464,
+            "centroid": 100.24118552839201,
+            "bands": [
+              82,
+              18,
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "rejected": [
+        {
+          "seed": 101,
+          "score": 3.6,
+          "attackMs": 580,
+          "steadiness": 0.81
+        },
+        {
+          "seed": 105,
+          "score": 4.2,
+          "attackMs": 610,
+          "steadiness": 0.97
+        },
+        {
+          "seed": 103,
+          "score": 14.3,
+          "attackMs": 1040,
+          "steadiness": 0.89
+        },
+        {
+          "seed": 102,
+          "score": 21.6,
+          "attackMs": 1480,
+          "steadiness": 1.09
+        }
+      ]
+    },
+    "fire": {
+      "kind": "hit",
+      "prompt": "One short burst of fire breath, a roaring whoosh of flame that starts instantly and fades fast, no voice, no music. Length: 1 second",
+      "seconds": 1.2,
+      "model": "stable_audio_3_medium（8 步 lcm，cfg 1），存成 Opus 128k",
+      "picked": [
+        {
+          "file": "fire_1.ogg",
+          "seed": 102,
+          "why": "起音 110 毫秒（从出声到峰值），峰值后 390 毫秒掉到 −40 dB；前面空 30 毫秒（游戏里跳过）",
+          "readings": {
+            "seconds": 1.2074583333333333,
+            "peak": 0.37174513936042786,
+            "rmsDb": -26.485335880277088,
+            "clip": 0,
+            "leadMs": 30,
+            "attackMs": 110,
+            "tailMs": 390,
+            "floorDb": -74.08512127552216,
+            "steadiness": 1.6708487868885447,
+            "centroid": 333.2484500966613,
+            "bands": [
+              22,
+              61,
+              16,
+              1,
+              0
+            ]
+          }
+        },
+        {
+          "file": "fire_2.ogg",
+          "seed": 103,
+          "why": "起音 140 毫秒（从出声到峰值），峰值后 370 毫秒掉到 −40 dB；前面空 50 毫秒（游戏里跳过）",
+          "readings": {
+            "seconds": 1.2074583333333333,
+            "peak": 0.39874061942100525,
+            "rmsDb": -27.23795615755233,
+            "clip": 0,
+            "leadMs": 50,
+            "attackMs": 140,
+            "tailMs": 370,
+            "floorDb": -74.28167462234603,
+            "steadiness": 1.7157625034131359,
+            "centroid": 304.7843366512799,
+            "bands": [
+              17,
+              71,
+              11,
+              1,
+              0
+            ]
+          }
+        }
+      ],
+      "rejected": [
+        {
+          "seed": 105,
+          "score": 171.5,
+          "attackMs": 170,
+          "steadiness": 1.55
+        },
+        {
+          "seed": 104,
+          "score": 181.5,
+          "attackMs": 180,
+          "steadiness": 1.54
+        },
+        {
+          "seed": 101,
+          "score": 191.5,
+          "attackMs": 190,
+          "steadiness": 1.69
+        }
+      ]
+    },
+    "bolt": {
+      "kind": "hit",
+      "prompt": "One lightning bolt striking the ground very close, a sharp electric crack immediately followed by a short deep thunder boom, single strike, no rain, no voice, no music. Length: 1.5 seconds",
+      "seconds": 1.5,
+      "model": "stable_audio_3_medium（8 步 lcm，cfg 1），存成 Opus 128k",
+      "picked": [
+        {
+          "file": "bolt_1.ogg",
+          "seed": 102,
+          "why": "起音 140 毫秒（从出声到峰值），峰值后 660 毫秒掉到 −40 dB；前面空 20 毫秒（游戏里跳过）",
+          "readings": {
+            "seconds": 1.4860833333333334,
+            "peak": 0.49749648571014404,
+            "rmsDb": -28.477005731828832,
+            "clip": 0,
+            "leadMs": 20,
+            "attackMs": 140,
+            "tailMs": 660,
+            "floorDb": -81.79859900821256,
+            "steadiness": 1.9254718112293312,
+            "centroid": 215.8984421136174,
+            "bands": [
+              37,
+              58,
+              5,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "file": "bolt_2.ogg",
+          "seed": 104,
+          "why": "起音 160 毫秒（从出声到峰值），峰值后 210 毫秒掉到 −40 dB；前面空 10 毫秒（游戏里跳过）",
+          "readings": {
+            "seconds": 1.4860833333333334,
+            "peak": 0.5606014132499695,
+            "rmsDb": -29.268737102940825,
+            "clip": 0,
+            "leadMs": 10,
+            "attackMs": 160,
+            "tailMs": 210,
+            "floorDb": -83.59922632461996,
+            "steadiness": 2.9263869601112305,
+            "centroid": 243.76483419261507,
+            "bands": [
+              22,
+              75,
+              3,
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "rejected": [
+        {
+          "seed": 105,
+          "score": 160.5,
+          "attackMs": 160,
+          "steadiness": 2.6
+        },
+        {
+          "seed": 103,
+          "score": 162.5,
+          "attackMs": 160,
+          "steadiness": 2.69
+        },
+        {
+          "seed": 101,
+          "score": 203,
+          "attackMs": 200,
+          "steadiness": 1.84
+        }
+      ]
+    },
+    "ritual": {
+      "kind": "soft",
+      "prompt": "One deep bronze ceremonial gong struck once, a single strike with a long shimmering resonant tail, ancient temple, no voice, no melody, no drums. Length: 3 seconds",
+      "seconds": 3,
+      "model": "stable_audio_3_medium（8 步 lcm，cfg 1），存成 Opus 128k",
+      "picked": [
+        {
+          "file": "ritual.ogg",
+          "seed": 101,
+          "why": "均方根 -28.2 dB，前面空 0 毫秒，70 毫秒到峰值",
+          "readings": {
+            "seconds": 2.972166666666667,
+            "peak": 0.41812863945961,
+            "rmsDb": -28.199016937764547,
+            "clip": 0,
+            "leadMs": 0,
+            "attackMs": 70,
+            "tailMs": 1380,
+            "floorDb": -78.97653095732124,
+            "steadiness": 1.688255596595407,
+            "centroid": 348.9313156549118,
+            "bands": [
+              0,
+              77,
+              23,
+              0,
+              0
+            ]
+          }
+        }
+      ],
+      "rejected": [
+        {
+          "seed": 102,
+          "score": 0,
+          "attackMs": 10,
+          "steadiness": 1.92
+        },
+        {
+          "seed": 105,
+          "score": 0,
+          "attackMs": 10,
+          "steadiness": 1.63
+        },
+        {
+          "seed": 103,
+          "score": 0.5,
+          "attackMs": 10,
+          "steadiness": 1.92
+        },
+        {
+          "seed": 104,
+          "score": 0.5,
+          "attackMs": 10,
+          "steadiness": 1.89
+        }
+      ]
+    },
+    "miracle_aztec": {
+      "kind": "soft",
+      "prompt": "Deep ritual war drums pounding fast and a fierce crowd of warriors roaring a war cry that swells, primal and menacing, outdoors, no melody, no single clear voice. Length: 3 seconds",
+      "seconds": 3,
+      "model": "stable_audio_3_medium（8 步 lcm，cfg 1），存成 Opus 128k",
+      "picked": [
+        {
+          "file": "miracle_aztec.ogg",
+          "seed": 101,
+          "why": "均方根 -24.0 dB，前面空 10 毫秒，540 毫秒到峰值",
+          "readings": {
+            "seconds": 2.972166666666667,
+            "peak": 0.4028834402561188,
+            "rmsDb": -24.01303653711828,
+            "clip": 0,
+            "leadMs": 10,
+            "attackMs": 540,
+            "tailMs": 1110,
+            "floorDb": -78.77667625862426,
+            "steadiness": 1.020451232537654,
+            "centroid": 564.4922860584068,
+            "bands": [
+              44,
+              19,
+              31,
+              5,
+              1
+            ]
+          }
+        }
+      ],
+      "rejected": [
+        {
+          "seed": 102,
+          "score": 3.7,
+          "attackMs": 460,
+          "steadiness": 1.02
+        },
+        {
+          "seed": 105,
+          "score": 4.3,
+          "attackMs": 490,
+          "steadiness": 0.98
+        },
+        {
+          "seed": 103,
+          "score": 20.7,
+          "attackMs": 1360,
+          "steadiness": 1
+        },
+        {
+          "seed": 104,
+          "score": 26.9,
+          "attackMs": 1670,
+          "steadiness": 0.86
+        }
+      ]
+    },
+    "miracle_qin": {
+      "kind": "soft",
+      "prompt": "One big war drum hit, then hundreds of arrows released at once, a massive volley whooshing overhead and raining down, outdoors, no voice, no music. Length: 3 seconds",
+      "seconds": 3,
+      "model": "stable_audio_3_medium（8 步 lcm，cfg 1），存成 Opus 128k",
+      "picked": [
+        {
+          "file": "miracle_qin.ogg",
+          "seed": 102,
+          "why": "均方根 -27.9 dB，前面空 20 毫秒，200 毫秒到峰值",
+          "readings": {
+            "seconds": 2.972166666666667,
+            "peak": 0.5142611265182495,
+            "rmsDb": -27.92247334658301,
+            "clip": 0,
+            "leadMs": 20,
+            "attackMs": 200,
+            "tailMs": 740,
+            "floorDb": -85.06517629210585,
+            "steadiness": 2.370208541706787,
+            "centroid": 240.01113546418568,
+            "bands": [
+              51,
+              42,
+              6,
+              2,
+              0
+            ]
+          }
+        }
+      ],
+      "rejected": [
+        {
+          "seed": 101,
+          "score": 1.5,
+          "attackMs": 260,
+          "steadiness": 1.75
+        },
+        {
+          "seed": 103,
+          "score": 1.5,
+          "attackMs": 200,
+          "steadiness": 1.81
+        },
+        {
+          "seed": 104,
+          "score": 2,
+          "attackMs": 130,
+          "steadiness": 2.11
+        },
+        {
+          "seed": 105,
+          "score": 2,
+          "attackMs": 230,
+          "steadiness": 1.88
+        }
+      ]
+    },
+    "miracle_greece": {
+      "kind": "soft",
+      "prompt": "Three huge thunderbolts striking in quick succession, three sharp electric cracks each with a rolling boom, very close, no rain, no voice, no music. Length: 3 seconds",
+      "seconds": 3,
+      "model": "stable_audio_3_medium（8 步 lcm，cfg 1），存成 Opus 128k",
+      "picked": [
+        {
+          "file": "miracle_greece.ogg",
+          "seed": 102,
+          "why": "均方根 -28.2 dB，前面空 50 毫秒，340 毫秒到峰值",
+          "readings": {
+            "seconds": 2.972166666666667,
+            "peak": 0.49025610089302063,
+            "rmsDb": -28.19419477550134,
+            "clip": 0,
+            "leadMs": 50,
+            "attackMs": 340,
+            "tailMs": 760,
+            "floorDb": -80.67366288438942,
+            "steadiness": 2.0652466348620324,
+            "centroid": 567.3330646613222,
+            "bands": [
+              6,
+              76,
+              11,
+              7,
+              1
+            ]
+          }
+        }
+      ],
+      "rejected": [
+        {
+          "seed": 104,
+          "score": 2.5,
+          "attackMs": 350,
+          "steadiness": 2.03
+        },
+        {
+          "seed": 103,
+          "score": 2.7,
+          "attackMs": 410,
+          "steadiness": 1.87
+        },
+        {
+          "seed": 101,
+          "score": 3,
+          "attackMs": 380,
+          "steadiness": 2.06
+        },
+        {
+          "seed": 105,
+          "score": 4.3,
+          "attackMs": 490,
+          "steadiness": 1.86
         }
       ]
     }

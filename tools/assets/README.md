@@ -10,7 +10,7 @@
 | | |
 |---|---|
 | `comfy.mjs` | ComfyUI 的驱动：提交工作流图、等结果、下载输出。`textToImage` 用 Qwen Image 2.1（25 步 euler），`textToAudio` 用 Stable Audio 3 Medium（8 步 lcm） |
-| `make-images.mjs` | 建筑的卡面和地面贴图：出候选 → 拼总览 → 看过之后 `pick` 入库 |
+| `make-images.mjs` | 23 种建筑的卡面和地面贴图：出候选 → 拼总览 → 看过之后 `pick` 入库 |
 | `audio-spec.mjs` | 声音的提示词表：每个名字的提示词、时长、种类、试几个种子、入库几个。**改提示词、加声音改这里** |
 | `make-audio.mjs` | 出候选 → 在无头 Chrome 里解码量读数 → 自动挑 → 拷进 `assets/audio/`、写清单 |
 | `.cache/` | 候选（不入库） |
@@ -24,14 +24,14 @@ node tools/assets/make-images.mjs pick farm 301 "一排排麦田、红仓、风�
 ```
 
 卡面入库成 256 见方的 PNG（`assets/icons/<建筑>.png`），游戏启动时拼成一张图集交给界面；地面入库成 512 见方的 JPG（`assets/tex/ground.jpg`），场景里压暗压灰之后铺在陆地上。
-卡面的提示词是同一个模板换主语（等距的微缩小景、低多边形玩具风、深蓝底、不要字），所以十一张是一套。
+卡面的提示词是同一个模板换主语（等距的微缩小景、低多边形玩具风、深蓝底、不要字），所以二十三张是一套。
 
 ## 声音
 
 ```sh
 node tools/assets/make-audio.mjs gen all             # 每个名字出几个种子（101 起），已有的不重出
 node tools/assets/make-audio.mjs pick all            # 量、挑、入库、重写 manifest.json 和 meta.json
-node tools/assets/make-audio.mjs all horn,win        # 两步一起，只做这几个
+node tools/assets/make-audio.mjs all horn,bolt       # 两步一起，只做这几个
 node apps/web/qa/samples.mjs                         # 开着声音跑一小段，看游戏读进来几条、放过几次
 ```
 
@@ -48,5 +48,7 @@ node apps/web/qa/samples.mjs                         # 开着声音跑一小段�
 
 ## 没有做的
 
-本机的 ComfyUI 里有出 3D 模型的节点（Hunyuan3D 2.1、Trellis 2、Pixal3D），这一版没有用。兵和建筑要按主义染色、按时代换形，
-代码现搭的形状直接就能做到；换成生成的模型，还缺一条把模型导进引擎、再按队伍染色的路。
+本机的 ComfyUI 里有出 3D 模型的节点，这一版没有用。建筑要按帝国换材料、按等级垫台基、按神格阶加金饰和光环，兵要按帝国换打扮、按词条换兵器，
+代码现搭的形状直接就能做到；换成生成的模型，还缺一条把模型导进引擎、再按这些维度改形和染色的路。
+
+战前连锁那一串往上走的音没有生成：音高要准（五声音阶一拍升一个音），现合成最稳。

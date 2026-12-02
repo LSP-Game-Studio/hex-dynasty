@@ -1,0 +1,289 @@
+// 声音：全部现合成（WebAudio），没有素材也能跑；assets/audio/ 下有生成的音效时，同名的那一条改放生成的。
+// 战场上同一种声音挨得太近会糊成一片，所以每种声音有个最短间隔。
+export type Cue =
+  | 'click' | 'error' | 'place' | 'upgrade' | 'eraup' | 'triangle' | 'redraw' | 'expand' | 'coins' | 'sell' | 'move'
+  | 'horn' | 'hit' | 'heavy' | 'death' | 'merc' | 'bribe' | 'win' | 'lose' | 'victory' | 'defeat' | 'loot';
+
+export interface Sound {
+  unlock(): void;
+  cue(name: Cue): void;
+  /** 兵的出手声：era 1–5；tower = 箭塔的炮 */
+  shot(era: number, tower: boolean): void;
+  strike(era: number): void;
+  /** 背景：0 = 建造（海风），1 = 开战（鼓） */
+  ambience(mode: number): void;
+  toggleMute(): boolean;
+}
+
+export class NullSound implements Sound {
+  unlock(): void {}
+  cue(): void {}
+  shot(): void {}
+  strike(): void {}
+  ambience(): void {}
+  toggleMute(): boolean {
+    return true;
+  }
+}
+
+export type SampleManifest = Record<string, string[]>;
+
+export class SynthSound implements Sound {
+  private ac: AudioContext | null = null;
+  private master: GainNode | null = null;
+  private muted = false;
+  private readonly last = new Map<string, number>();
+  private readonly samples = new Map<string, AudioBuffer[]>();
+  private pending: { manifest: SampleManifest; urlOf: (file: string) => string | null } | null = null;
+  private amb: { mode: number; stop: () => void } | null = null;
+  private wantMode = -1;
+  /** 调试：一共放过几次生成的音效、读进来了哪些 */
+  samplesPlayed = 0;
+  get loaded(): string[] {
+    return [...this.samples.keys()];
+  }
+
+  unlock(): void {
+    if (this.ac === null) {
+      try {
+        this.ac = new AudioContext();
+        this.master = this.ac.createGain();
+        this.master.gain.value = this.muted ? 0 : 0.7;
+        const comp = this.ac.createDynamicsCompressor();
+        comp.threshold.value = -16;
+        comp.ratio.value = 5;
+        this.master.connect(comp);
+        comp.connect(this.ac.destination);
+        if (this.pending !== null) void this.load(this.pending.manifest, this.pending.urlOf);
+        if (this.wantMode >= 0) this.ambience(this.wantMode);
+      } catch {
+        this.ac = null;
+      }
+    } else if (this.ac.state === 'suspended') void this.ac.resume();
+  }
+
+  toggleMute(): boolean {
+    this.muted = !this.muted;
+    if (this.master !== null) this.master.gain.value = this.muted ? 0 : 0.7;
+    return this.muted;
+  }
+
+  useSamples(manifest: SampleManifest, urlOf: (file: string) => string | null): void {
+    this.pending = { manifest, urlOf };
+    if (this.ac !== null) void this.load(manifest, urlOf);
+  }
+
+  private async load(manifest: SampleManifest, urlOf: (file: string) => string | null): Promise<void> {
+    const ac = this.ac;
+    if (ac === null) return;
+    this.pending = null;
+    for (const [name, files] of Object.entries(manifest)) {
+      const list: AudioBuffer[] = [];
+      for (const f of files) {
+        const url = urlOf(f);
+        if (url === null) continue;
+        try {
+          list.push(await ac.decodeAudioData(await (await fetch(url)).arrayBuffer()));
+        } catch {
+          // 读不了就当没有这一条：照旧现合成
+        }
+      }
+      if (list.length > 0) this.samples.set(name, list);
+    }
+    if (this.amb !== null) {
+      const m = this.amb.mode;
+      this.amb.stop();
+      this.amb = null;
+      this.ambience(m);
+    }
+  }
+
+  /** 放一条生成的音效；没有就返回 false（调用方现合成） */
+  private sample(name: string, gain: number, rate = 1): boolean {
+    const ac = this.ac, list = this.samples.get(name);
+    if (ac === null || this.master === null || list === undefined) return false;
+    const src = ac.createBufferSource();
+    src.buffer = list[Math.floor(Math.random() * list.length)]!;
+    src.playbackRate.value = rate;
+    const g = ac.createGain();
+    g.gain.value = gain;
+    src.connect(g);
+    g.connect(this.master);
+    src.start();
+    this.samplesPlayed++;
+    return true;
+  }
+
+  private gate(key: string, gap: number): boolean {
+    const ac = this.ac;
+    if (ac === null) return false;
+    const t = ac.currentTime;
+    if (t - (this.last.get(key) ?? -9) < gap) return false;
+    this.last.set(key, t);
+    return true;
+  }
+
+  private tone(f0: number, f1: number, dur: number, type: OscillatorType, gain: number, delay = 0): void {
+    const ac = this.ac;
+    if (ac === null || this.master === null) return;
+    const t = ac.currentTime + delay + 0.005;
+    const o = ac.createOscillator();
+    const g = ac.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(Math.max(20, f0), t);
+    if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(gain, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g);
+    g.connect(this.master);
+    o.start(t);
+    o.stop(t + dur + 0.03);
+  }
+
+  private noise(dur: number, gain: number, hp: number, lp: number, delay = 0): void {
+    const ac = this.ac;
+    if (ac === null || this.master === null) return;
+    const t = ac.currentTime + delay + 0.005;
+    const len = Math.max(1, Math.floor(ac.sampleRate * dur));
+    const buf = ac.createBuffer(1, len, ac.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.4));
+    const src = ac.createBufferSource();
+    src.buffer = buf;
+    const a = ac.createBiquadFilter();
+    a.type = 'highpass';
+    a.frequency.value = hp;
+    const b = ac.createBiquadFilter();
+    b.type = 'lowpass';
+    b.frequency.value = lp;
+    const g = ac.createGain();
+    g.gain.value = gain;
+    src.connect(a);
+    a.connect(b);
+    b.connect(g);
+    g.connect(this.master);
+    src.start(t);
+  }
+
+  private chord(notes: number[], dur: number, type: OscillatorType, gain: number, step = 0.06): void {
+    notes.forEach((f, i) => this.tone(f, f * 1.004, dur, type, gain, i * step));
+  }
+
+  cue(name: Cue): void {
+    if (this.ac === null) return;
+    const gap = name === 'hit' ? 0.07 : name === 'death' ? 0.09 : name === 'heavy' ? 0.12 : 0.03;
+    if (!this.gate(name, gap)) return;
+    if (name !== 'hit' && name !== 'death' && name !== 'click' && name !== 'error' && this.sample(name, name === 'horn' || name === 'victory' || name === 'defeat' ? 0.8 : 0.6)) return;
+    switch (name) {
+      case 'click': this.tone(620, 480, 0.05, 'sine', 0.07); break;
+      case 'error': this.tone(170, 110, 0.14, 'sawtooth', 0.07); break;
+      case 'place': this.tone(160, 70, 0.14, 'triangle', 0.26); this.noise(0.08, 0.14, 160, 1300); this.tone(330, 420, 0.12, 'sine', 0.09, 0.04); break;
+      case 'upgrade': this.tone(160, 80, 0.12, 'triangle', 0.2); this.chord([440, 660, 880], 0.2, 'triangle', 0.12, 0.05); break;
+      case 'eraup': this.chord([261.6, 329.6, 392, 523.3, 659.3, 784], 0.6, 'sawtooth', 0.07, 0.07); this.noise(0.5, 0.08, 400, 5000, 0.1); break;
+      case 'triangle': this.chord([523.3, 659.3, 784, 1046.5], 0.4, 'triangle', 0.14, 0.055); break;
+      case 'redraw': this.noise(0.16, 0.12, 900, 5000); this.noise(0.12, 0.1, 900, 5000, 0.09); break;
+      case 'expand': this.noise(0.5, 0.16, 80, 700); this.chord([196, 247, 294], 0.45, 'triangle', 0.1, 0.08); break;
+      case 'coins': case 'loot': for (let i = 0; i < 5; i++) this.tone(1300 + i * 130, 1650 + i * 120, 0.15, 'sine', 0.09, i * 0.055); break;
+      case 'sell': this.tone(1300, 1700, 0.12, 'sine', 0.09); break;
+      case 'move': this.noise(0.18, 0.12, 300, 2200); this.tone(240, 180, 0.12, 'triangle', 0.1, 0.06); break;
+      case 'horn': this.tone(110, 146.8, 0.6, 'sawtooth', 0.14); this.tone(164.8, 220, 0.7, 'triangle', 0.16, 0.05); this.noise(0.3, 0.1, 90, 600); break;
+      case 'hit': this.noise(0.05, 0.05, 500, 2600); break;
+      case 'heavy': this.tone(120, 40, 0.2, 'triangle', 0.18); this.noise(0.16, 0.14, 80, 1000); break;
+      case 'death': this.noise(0.09, 0.05, 200, 1200); break;
+      case 'merc': case 'bribe': this.tone(880, 1320, 0.14, 'sine', 0.15); this.tone(1320, 1760, 0.24, 'triangle', 0.14, 0.07); for (let i = 0; i < 3; i++) this.tone(1500 + i * 150, 1800 + i * 150, 0.12, 'sine', 0.08, 0.15 + i * 0.05); break;
+      case 'win': this.chord([392, 493.9, 587.3, 784], 0.45, 'triangle', 0.15, 0.09); break;
+      case 'lose': this.tone(196, 98, 0.6, 'sawtooth', 0.15); this.tone(146.8, 73.4, 0.7, 'triangle', 0.14, 0.12); break;
+      case 'victory': this.chord([261.6, 329.6, 392, 523.3, 659.3, 784, 1046.5], 0.9, 'triangle', 0.13, 0.11); break;
+      case 'defeat': this.chord([220, 185, 146.8, 110], 1.0, 'sawtooth', 0.11, 0.2); break;
+    }
+  }
+
+  shot(era: number, tower: boolean): void {
+    if (this.ac === null) return;
+    const key = tower ? `tower${era}` : `shot${era}`;
+    if (!this.gate(key, tower ? 0.12 : 0.085)) return;
+    if (this.sample(tower ? 'tower' : `shot${era}`, tower ? 0.45 : 0.32, 0.92 + Math.random() * 0.16)) return;
+    const g = tower ? 1.5 : 1;
+    if (era <= 1) this.tone(190, 85, 0.07, 'triangle', 0.07 * g);
+    else if (era === 2) { this.tone(540, 260, 0.07, 'triangle', 0.05 * g); this.noise(0.05, 0.03 * g, 1500, 6000); }
+    else if (era === 3) { this.tone(130, 44, 0.2, 'sawtooth', 0.1 * g); this.noise(0.15, 0.1 * g, 80, 1000); }
+    else if (era === 4) { this.tone(230, 62, 0.16, 'square', 0.07 * g); this.noise(0.14, 0.09 * g, 200, 1900); }
+    else { this.tone(1200, 280, 0.11, 'sawtooth', 0.06 * g); this.tone(640, 180, 0.14, 'sine', 0.06 * g); }
+  }
+
+  strike(era: number): void {
+    if (this.ac === null || !this.gate('strike', 0.2)) return;
+    if (this.sample(`strike${era >= 5 ? 5 : era >= 3 ? 3 : 1}`, 0.9)) return;
+    if (era >= 5) {
+      this.tone(92, 34, 1.3, 'sawtooth', 0.24);
+      this.tone(880, 160, 0.95, 'sine', 0.16);
+      this.noise(1.1, 0.22, 120, 3200);
+    } else {
+      for (let i = 0; i < 4; i++) {
+        this.tone(160 - i * 15, 42, 0.26, 'sawtooth', 0.16, i * 0.09);
+        this.noise(0.24, 0.15, 90, 1500 + era * 300, i * 0.09);
+      }
+    }
+  }
+
+  ambience(mode: number): void {
+    this.wantMode = mode;
+    const ac = this.ac;
+    if (ac === null || this.master === null) return;
+    if (this.amb !== null && this.amb.mode === mode) return;
+    this.amb?.stop();
+    this.amb = null;
+    const out = ac.createGain();
+    out.gain.value = 0;
+    out.gain.linearRampToValueAtTime(1, ac.currentTime + 1.2);
+    out.connect(this.master);
+    const nodes: AudioScheduledSourceNode[] = [];
+    const list = this.samples.get(mode === 0 ? 'amb_build' : 'amb_battle');
+    if (list !== undefined) {
+      const src = ac.createBufferSource();
+      src.buffer = list[0]!;
+      src.loop = true;
+      const g = ac.createGain();
+      g.gain.value = mode === 0 ? 0.35 : 0.4;
+      src.connect(g);
+      g.connect(out);
+      src.start();
+      nodes.push(src);
+      this.samplesPlayed++;
+    } else {
+      // 海风：一段循环的带通噪声，响度慢慢起伏；开战时低一点、闷一点
+      const len = ac.sampleRate * 4;
+      const buf = ac.createBuffer(1, len, ac.sampleRate);
+      const d = buf.getChannelData(0);
+      let v = 0;
+      for (let i = 0; i < len; i++) {
+        v = v * 0.98 + (Math.random() * 2 - 1) * 0.02;
+        d[i] = v * 8 * (0.6 + 0.4 * Math.sin((i / len) * Math.PI * 2));
+      }
+      const src = ac.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const f = ac.createBiquadFilter();
+      f.type = 'bandpass';
+      f.frequency.value = mode === 0 ? 520 : 240;
+      f.Q.value = 0.6;
+      const g = ac.createGain();
+      g.gain.value = mode === 0 ? 0.1 : 0.14;
+      src.connect(f);
+      f.connect(g);
+      g.connect(out);
+      src.start();
+      nodes.push(src);
+    }
+    this.amb = {
+      mode,
+      stop: () => {
+        out.gain.cancelScheduledValues(ac.currentTime);
+        out.gain.setValueAtTime(out.gain.value, ac.currentTime);
+        out.gain.linearRampToValueAtTime(0, ac.currentTime + 0.6);
+        for (const n of nodes) n.stop(ac.currentTime + 0.7);
+      },
+    };
+  }
+}

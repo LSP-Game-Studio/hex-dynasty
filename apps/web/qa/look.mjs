@@ -1,0 +1,54 @@
+// 看一眼：起游戏，走到几个关键画面各截一张图（调画面用，不做断言）。node apps/web/qa/look.mjs [--size 1600x900] [--years 9] [--doc swarm]
+import { sleep, start } from './lib.mjs';
+const argv = process.argv.slice(2);
+const opt = (k, d) => (argv.includes(k) ? argv[argv.indexOf(k) + 1] : d);
+const [width, height] = opt('--size', '1600x900').split('x').map(Number);
+const years = Number(opt('--years', '8'));
+const doc = opt('--doc', 'forge');
+const q = await start({ width, height });
+try {
+  await q.open();
+  await q.shot('look-01-title');
+  await q.click(`doc-${doc}`, 200);
+  await q.click('btn-start', 900);
+  await q.shot('look-02-build');
+  const st = await q.state();
+  const empty = st.run.hexes.findIndex((h, i) => i > 0 && h.unlocked && h.district === null && h.buildable);
+  await q.hoverHex(empty, 400);
+  await q.shot('look-03-preview');
+  await q.clickHex(empty, 500);
+  await q.key('Space', 3500);
+  await q.shot('look-05-battle');
+  await q.cheat('win');
+  await q.waitFor(() => window.__game.state().screen === 'report');
+  await q.shot('look-06-report');
+  await q.key('Enter', 600);
+  await q.shot('look-07-loot');
+  await q.key('Digit1', 500);
+  await q.cheat('grow', years);
+  await sleep(600);
+  await q.shot('look-08-late-build');
+  const s2 = await q.state();
+  const b = s2.run.hexes.findIndex((h) => h.district === 'barracks');
+  await q.clickHex(b, 400);
+  await q.shot('look-09-selected');
+  await q.click('scout-' + s2.run.target, 1500).catch(() => {});
+  await q.shot('look-10-scout');
+  await q.key('Escape', 800);
+  await q.key('Space', 4200);
+  await q.shot('look-11-late-battle');
+  console.log('perf', JSON.stringify(await q.page.evaluate(() => window.__game.perf())));
+  await sleep(2500);
+  await q.cheat('strikeReady');
+  await q.key('Space', 350);
+  await q.shot('look-12-strike');
+  await sleep(4000);
+  await q.shot('look-13-late-battle2');
+  console.log('perf', JSON.stringify(await q.page.evaluate(() => window.__game.perf())));
+  console.log(JSON.stringify((await q.state()).battle));
+} catch (e) {
+  console.log('出错：', e.message);
+  await q.shot('look-99-failure');
+}
+console.log(q.problems.join('\n') || '没有报错');
+await q.close();

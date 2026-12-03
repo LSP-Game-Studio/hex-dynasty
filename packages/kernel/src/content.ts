@@ -41,7 +41,7 @@ export const TERRAIN: Record<Terrain, TerrainDef> = {
   river: { name: '河谷', buildable: true, tip: '农庄脉冲更强；商栈收入翻倍；金字塔多一层充能' },
   ore: { name: '铜矿', buildable: true, tip: '青铜铸坊的重甲 ×1.5；巨像工坊多一层青铜' },
   volcano: { name: '火山', buildable: true, tip: '火山炉的锯刃 ×1.6；青铜铸坊的重甲 ×1.5' },
-  mountain: { name: '圣山', buildable: false, tip: '不能建。山脚下的祭坛多出神谕，雷神殿多存一道雷，箭楼更疼；光束过不去' },
+  mountain: { name: '圣山', buildable: true, tip: '高地：建在上面的祭坛多出一半神谕，雷神殿的雷、箭楼的箭重一半' },
 };
 
 export interface CardDef {
@@ -57,12 +57,12 @@ export interface CardDef {
   orient: 'none' | 'dir' | 'link';
 }
 export const CARD: Record<CardType, CardDef> = {
-  capital: { name: '王城', short: '王城', empire: null, role: 'core', tag: '核心', desc: '每年出金币和神谕，带一队近卫。不参与连锁。', orient: 'none' },
+  capital: { name: '王城', short: '王城', empire: null, role: 'core', tag: '核心·王令', desc: '每年出金币和神谕，带一队近卫。开战前朝一个方向射一道王令，点亮沿途所有建筑（按 R 转）；神格每高一阶多一道。自己被点亮近卫更多；长城可以拿它当一头。', orient: 'dir' },
   farm: { name: '沃土农庄', short: '农庄', empire: null, role: 'starter', tag: '起点', desc: '开战前头一个亮：向周围六格各发一道丰饶脉冲。二级起隔一拍再发一次。', orient: 'none' },
   bronze: { name: '青铜铸坊', short: '铸坊', empire: null, role: 'mutator', tag: '异变·重甲', desc: '邻格的兵披上【玄铜重甲】：正面减伤、不怕撞。每被脉冲点一次再厚一层。', orient: 'none' },
   barracks: { name: '征兵校场', short: '校场', empire: null, role: 'finisher', tag: '军阵', desc: '出步兵方阵。每被脉冲点一次，兵力 +35%。邻格的神赐词条全都继承。', orient: 'none' },
   tower: { name: '瞭望箭楼', short: '箭楼', empire: null, role: 'finisher', tag: '远程', desc: '开战后从本岛往战场上射。继承邻格的词条（日炎箭、雷箭、锯刃箭）；每被点一次射得更快。', orient: 'none' },
-  altar: { name: '星象祭坛', short: '祭坛', empire: null, role: 'starter', tag: '飞升', desc: '每年出神谕，攒够了全国飞升一阶；神迹充能更快。战中每放一次神迹，邻格建筑再动一次。', orient: 'none' },
+  altar: { name: '星象祭坛', short: '祭坛', empire: null, role: 'conduit', tag: '飞升·直传', desc: '每年出神谕，攒够了全国飞升一阶；神迹充能更快。被脉冲点到时，脉冲沿原方向穿过去，点亮身后的第一座建筑。战中每放一次神迹，邻格建筑再动一次。', orient: 'none' },
   market: { name: '黄金商栈', short: '商栈', empire: null, role: 'starter', tag: '经济', desc: '每年出金币；每挨着一座别国的建筑多一半。己方每打倒一个精英或巨像，当场进账。', orient: 'none' },
 
   pyramid: { name: '黄金金字塔', short: '金字塔', empire: 'egypt', role: 'starter', tag: '起点·射线', desc: '开战前朝正前方射一道日光，点亮沿途所有建筑；邻格的远程带【太阳灼烧】。战中每 4 秒塔尖射一道光，充能越多越粗。', orient: 'dir' },
@@ -150,12 +150,14 @@ export interface DifficultyDef {
   stat: number;
   /** 对手的神谕打几折 */
   oracle: number;
+  /** 对手每年把自己的岛重排几步（移位、互换，和玩家拖建筑是同一个动作）；0 = 摆下去就不动 */
+  arrange: number;
 }
 export const DIFFICULTY: readonly DifficultyDef[] = [
-  { name: '标准', tip: '给第一次上手的人：对手起手少、头几年长得慢', head: 3, perYear: 3.4, pace: [0.9, 1.0, 1.05, 1.1, 1.1, 1.15, 1.15, 1.05, 0.85, 0.6, 0.4, 0.3, 0.25, 0.25], skill: 0.6, stat: 1.0, oracle: 0.9 },
-  { name: '神王', tip: '对手起手多、长得快，也会摆连锁阵型', head: 4.5, perYear: 3.6, pace: [1.3, 1.3, 1.3, 1.35, 1.5, 1.65, 1.8, 1.9, 2.0, 2.1, 2.2, 2.3, 2.3, 2.3], skill: 0.9, stat: 1.0, oracle: 1.0 },
-  { name: '神王·贰', tip: '对手每张牌都挑最好的格子，兵更硬', head: 5, perYear: 3.9, pace: [1.3, 1.3, 1.3, 1.35, 1.5, 1.65, 1.8, 1.9, 2.0, 2.1, 2.2, 2.3, 2.3, 2.3], skill: 1.0, stat: 1.1, oracle: 1.0 },
-  { name: '神王·叁', tip: '满过载的诸神阵型', head: 5.5, perYear: 4.2, pace: [1.3, 1.3, 1.3, 1.35, 1.5, 1.65, 1.8, 1.9, 2.0, 2.1, 2.2, 2.3, 2.3, 2.3], skill: 1.0, stat: 1.22, oracle: 1.1 },
+  { name: '标准', tip: '给第一次上手的人：对手起手少、头几年长得慢', head: 3, perYear: 3.4, pace: [0.9, 1.0, 1.05, 1.1, 1.1, 1.15, 1.15, 1.05, 0.85, 0.6, 0.4, 0.3, 0.25, 0.25], skill: 0.6, stat: 1.0, oracle: 0.9, arrange: 0 },
+  { name: '神王', tip: '对手起手多、长得快，每年还会把自己的岛重排几步', head: 4.5, perYear: 4.0, pace: [1.3, 1.3, 1.3, 1.35, 1.5, 1.65, 1.8, 1.9, 2.0, 2.1, 2.2, 2.3, 2.3, 2.3], skill: 0.95, stat: 1.08, oracle: 1.0, arrange: 2 },
+  { name: '神王·贰', tip: '对手每张牌都挑最好的格子，兵更硬', head: 5, perYear: 3.9, pace: [1.3, 1.3, 1.3, 1.35, 1.5, 1.65, 1.8, 1.9, 2.0, 2.1, 2.2, 2.3, 2.3, 2.3], skill: 1.0, stat: 1.1, oracle: 1.0, arrange: 3 },
+  { name: '神王·叁', tip: '满过载的诸神阵型', head: 5.5, perYear: 4.2, pace: [1.3, 1.3, 1.3, 1.35, 1.5, 1.65, 1.8, 1.9, 2.0, 2.1, 2.2, 2.3, 2.3, 2.3], skill: 1.0, stat: 1.22, oracle: 1.1, arrange: 4 },
 ];
 
 /** 升星：一级、二级、三级的产出倍数 */
@@ -174,8 +176,6 @@ export const TUNE = {
   redrawCost: 15,
   redrawGrow: 3,
   expandCost: [20, 35, 50, 70],
-  /** 每年头一次移位免费，之后每次这么多 */
-  moveCost: 8,
   /** 花金币把一座建筑升一级（1→2、2→3）；同名牌叠上去、两座同级的并在一起也升级，不花钱 */
   levelCost: [60, 130],
   sellGold: 5,
@@ -184,6 +184,10 @@ export const TUNE = {
   /** 抽牌权重：通用牌、自己帝国的专属牌 */
   deckWeight: { farm: 2.2, bronze: 1.6, barracks: 3, tower: 1.6, altar: 1.3, market: 1.6 } as Record<string, number>,
   empireWeight: 1.25,
+  /** 在场入池：缴获来的别国专属牌摆在岛上、还没到三级，它就进自己的抽牌 / 换牌堆，权重这么多（本国专属牌的一半） */
+  lootPoolWeight: 0.625,
+  /** 战利品里那张败者的专属牌带几级：到了这两年（含）起分别是二级、三级 */
+  lootLevelAt: [5, 9],
 
   // ── 产出 ──
   capitalGold: 12,
@@ -207,7 +211,8 @@ export const TUNE = {
   bountyGold: 5,
   bountyCap: 24,
   altarOracle: 3,
-  altarMountain: 2,
+  /** 建在圣山上的祭坛神谕乘这么多 */
+  altarMountain: 1.5,
   /** 神谕攒到这么多飞升到第二阶、第三阶 */
   tierAt: [26, 78],
   /** 每一阶兵的血量、伤害乘数；估战力时再乘一个修正 */
@@ -219,27 +224,34 @@ export const TUNE = {
   /** 农庄的脉冲威力：一级、二级、三级 */
   farmPower: [1, 1.1, 1.3],
   obeliskPower: [1.3, 1.45, 1.6],
-  /** 星环塔、长城传出去的脉冲威力：一级、二级、三级（长城看墙上最高的那座烽火台） */
+  /** 长城、祭坛传出去的脉冲威力：一级、二级、三级（长城看墙上最高的那座烽火台） */
   relayPower: [1, 1.2, 1.4],
+  /** 星环塔跳传的威力：它一次只传一座，传得重一些 */
+  starPower: [1.1, 1.3, 1.5],
   /** 一座建筑的充能（收到的脉冲威力之和）封顶 */
   chargeCap: 5,
+  /** 过载：出兵的建筑一次仪式里被点到这么多次以上，它出的兵血量、伤害乘 surge */
+  surgeActs: 3,
+  surge: 1.2,
 
   // ── 出兵 ──
   capitalGuard: 4,
+  /** 王城每点充能近卫多这么多 */
+  capitalCharge: 0.25,
   barracksCount: 4,
   barracksPlains: 1.35,
   /** 每点充能多这么多兵 */
   barracksCharge: 0.35,
-  terracottaCount: 4.4,
+  terracottaCount: 4.8,
   terracottaHp: 1.7,
   terracottaDmg: 0.85,
   terracottaArmor: 0.22,
   terracottaArmorAdj: 0.1,
-  terracottaCharge: 0.3,
+  terracottaCharge: 0.35,
   jaguarCount: 6,
   jaguarForest: 1.2,
   jaguarHp: 0.72,
-  jaguarDmg: 1.15,
+  jaguarDmg: 1.08,
   jaguarCharge: 0.25,
   hopliteCount: 3.5,
   hopliteHp: 2.5,
@@ -247,28 +259,32 @@ export const TUNE = {
   hopliteBlock: 0.5,
   /** 圣盾：每点充能吸收最大血量的这么多 */
   hopliteShield: 0.3,
+  /** 重盾每点充能多这么多人（人少，涨得也少） */
+  hopliteCharge: 0.08,
   /** 巨像的血、伤（相对一个普通兵） */
   giantHp: 7.5,
   giantDmg: 2.7,
   /** 狮身战车：周围建筑每激活一次强这么多；金盾 = 最大血量 × 这么多 × 激活次数 */
-  arkPerAct: 0.07,
+  arkPerAct: 0.055,
   /** 狮身战车最多算这么多次激活 */
   arkCap: 12,
   arkShield: 0.02,
   /** 羽蛇：祭品越多越强（按祭品数的平方根）；多被点一次再强这么多；被点到两次以上召第二条 */
-  serpentOffering: 0.24,
+  serpentOffering: 0.22,
   serpentCharge: 0.08,
+  /** 两条羽蛇分一份祭品：各自是一条的这么多 */
+  serpentTwin: 0.58,
   bloodTake: 0.3,
   /** 巨像：每层青铜（每点充能）强这么多 */
-  colossusLayer: 0.24,
-  hydraCharge: 0.18,
+  colossusLayer: 0.27,
+  hydraCharge: 0.2,
   anubisHp: 3.4,
   anubisDmg: 2.1,
   towerDmg: 32,
   towerPeriod: 1.7,
-  towerMountain: 1.3,
+  towerMountain: 1.5,
   towerCharge: 0.3,
-  crossbowDmg: 16,
+  crossbowDmg: 17.5,
   crossbowPeriod: 0.5,
   crossbowForest: 1.2,
   /** 连弩每点充能开战多打这么多支（× 等级倍数） */
@@ -277,6 +293,7 @@ export const TUNE = {
   pyramidPeriod: 4,
   pyramidCharge: 0.28,
   thunderDmg: 115,
+  thunderMountain: 1.5,
   thunderSplash: 1.3,
 
   // ── 词条 ──
@@ -305,6 +322,8 @@ export const TUNE = {
   fieldLen: 30,
   fieldHalf: 6,
   battleTimeout: 80,
+  /** 豹武士绕后：离盯上的远程横向还有这么远时贴着边线跑，近了才切进去 */
+  flankNear: 4.5,
   miracleStart: 50,
   miracleRate: 5,
   altarMiracle: 0.15,

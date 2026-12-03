@@ -17,6 +17,14 @@ const POLICIES: Record<string, Policy> = {
   weakest: { ...GREEDY, name: '认真摆·专挑最弱的打', target: 'weakest' },
   nomiracle: { ...GREEDY, name: '认真摆·不放神迹', miracle: false },
   nodemolish: { ...GREEDY, name: '认真摆·不拆', demolish: false },
+  // 神王难度的对照都拿"会调阵"做底：神王是按它标定的，不重排的机器人在那一档赢不了几局、分不出高下
+  cArmy: { ...COMBO, name: '会调阵·只看战力', weights: ARMY.weights },
+  cOracle: { ...COMBO, name: '会调阵·神谕优先', weights: ORACLE.weights },
+  cGold: { ...COMBO, name: '会调阵·金币优先', weights: GOLD.weights },
+  cStrongest: { ...COMBO, name: '会调阵·专挑最强的打', target: 'strongest' },
+  cWeakest: { ...COMBO, name: '会调阵·专挑最弱的打', target: 'weakest' },
+  cNomiracle: { ...COMBO, name: '会调阵·不放神迹', miracle: false },
+  cNodemolish: { ...COMBO, name: '会调阵·不拆', demolish: false },
 };
 interface Cell {
   e: Empire;
@@ -63,10 +71,10 @@ if (process.argv.includes('--worker')) {
   if (want('C')) need('combo');
   if (want('D')) { need('spread', 0); need('spread', 1); need('combo', 1); }
   // E、H 在神王难度下比：标准难度下认真摆的机器人各种打法都是百分之百，分不出高下
-  if (want('E')) for (const p of ['greedy', 'army', 'oracle', 'gold']) need(p, 1);
+  if (want('E')) for (const p of ['combo', 'cArmy', 'cOracle', 'cGold']) need(p, 1);
   if (want('F')) need('gold');
-  if (want('H')) { need('greedy'); for (const p of ['greedy', 'strongest', 'weakest', 'nomiracle']) need(p, 1); }
-  if (want('I')) { need('greedy'); need('nodemolish'); need('greedy', 1); need('nodemolish', 1); }
+  if (want('H')) { need('greedy'); for (const p of ['combo', 'cStrongest', 'cWeakest', 'cNomiracle']) need(p, 1); }
+  if (want('I')) { need('greedy'); need('nodemolish'); need('combo', 1); need('cNodemolish', 1); }
 
   const out = new Map<string, Summary>();
   const spreadOut = new Map<string, Spread[]>();
@@ -113,7 +121,7 @@ if (process.argv.includes('--worker')) {
   }
   if (want('B')) {
     console.log('\n== B 神王难度和往上的梯子（验收 2）==');
-    console.log('会调阵 = 认真摆，外加每年把有朝向的建筑重新对一遍、用掉免费移位、能涨分的合并都并上。');
+    console.log(`会调阵 = 认真摆，外加每年开战前把岛重排一遍：能涨分的合并都并上，照着拖拽预览反复挑涨分最多的一步挪（搬到空地或两座互换，不花钱），到不涨为止；再把有朝向的建筑对一遍。神王难度下一局平均挪 ${f1(all('combo', (s) => s.counts[3]!, 1)).trim()} 步。`);
     console.log(`帝国      神王：认真摆  会调阵 | 会调阵在更高的档：${DIFFICULTY.slice(2).map((d) => d.name).join('  ')}`);
     for (const e of EMPIRES) console.log(`${name(e)}       ${pct(S(e, 'greedy', 1).win)}     ${pct(S(e, 'combo', 1).win)}  |                      ${DIFFICULTY.slice(2).map((_, k) => pct(S(e, 'combo', k + 2).win)).join('     ')}`);
     console.log(`四个帝国合计：神王 认真摆 ${pct(all('greedy', (s) => s.win, 1))}，会调阵 ${pct(all('combo', (s) => s.win, 1))}`);
@@ -144,19 +152,19 @@ if (process.argv.includes('--worker')) {
       console.log(`${DIFFICULTY[d]!.name.padEnd(3, '　')}  第 ${String(y).padStart(2)} 年          ${m((x) => x.bot).toFixed(2)}                       ${m((x) => x.best).toFixed(2)}             ${mx.toFixed(2)}     ${sp.length}`);
     }
     console.log(`定的界：最强的摆法不超过随便摆的中位的 3.5 倍。见过的最大是 ${worst.toFixed(2)} 倍：${worst <= 3.5 ? '在界内' : '超了！'}`);
-    console.log(`神王难度下"会调阵"的胜率：${EMPIRES.map((e) => `${EMPIRE[e].short} ${pct(S(e, 'combo', 1).win)}`).join('，')}——机器人找得到的摆法没有一个是稳赢的。`);
+    console.log(`神王难度下"会调阵"的胜率：${EMPIRES.map((e) => `${EMPIRE[e].short} ${pct(S(e, 'combo', 1).win)}`).join('，')}。`);
   }
   if (want('E')) {
-    console.log('\n== E 神格阶不压倒一切（验收 5；神王难度各打法的胜率——标准难度下这几种打法都是百分之百，分不出来）==');
+    console.log('\n== E 神格阶不压倒一切（验收 5；神王难度、会调阵的机器人换三组权重——标准难度下这几种打法都是百分之百，分不出来）==');
     console.log('帝国      均衡   只看战力  神谕优先  金币优先 | 神谕优先 − 其余最好的 | 均衡：飞升到二阶、三阶平均在第几年（到了三阶的局）');
     for (const e of EMPIRES) {
       const w = (p: string): number => S(e, p, 1).win;
-      const others = Math.max(w('greedy'), w('army'), w('gold'));
-      const g = S(e, 'greedy', 1);
-      console.log(`${name(e)}  ${pct(w('greedy'))}    ${pct(w('army'))}     ${pct(w('oracle'))}     ${pct(w('gold'))}  |        ${((w('oracle') - others) * 100).toFixed(0).padStart(4)} 点        |        ${f1(g.tier2Year)}   ${f1(g.tier3Year)}（${pct(g.tier3Share)}）`);
+      const others = Math.max(w('combo'), w('cArmy'), w('cGold'));
+      const g = S(e, 'combo', 1);
+      console.log(`${name(e)}  ${pct(w('combo'))}    ${pct(w('cArmy'))}     ${pct(w('cOracle'))}     ${pct(w('cGold'))}  |        ${((w('cOracle') - others) * 100).toFixed(0).padStart(4)} 点        |        ${f1(g.tier2Year)}   ${f1(g.tier3Year)}（${pct(g.tier3Share)}）`);
     }
     // 跨阶：同样 12 个步兵，高一阶、高两阶顶多少个凡人步兵（对决量出来的）
-    const line = (count: number): Squad => ({ kind: 'line', count, hp: 1, dmg: 1, rate: 1, armor: 0, shield: 0, traits: { ...NO_TRAITS }, opener: 0, from: 1 });
+    const line = (count: number): Squad => ({ kind: 'line', count, hp: 1, dmg: 1, rate: 1, armor: 0, shield: 0, traits: { ...NO_TRAITS }, opener: 0, from: 1, surge: false });
     const army = (k: number): Eval => ({ cascade: { acts: [], charge: [], pulses: [], waves: 0, walls: [], links: [], rays: [] }, stats: [], gold: 0, oracle: 0, squads: [line(k)], towers: [], pyramids: [], bolts: [], calendars: [], altars: [], triggers: new Array(19).fill(null), miracleRate: 0, bountyCap: 0, power: 0, units: 0 });
     const equal = (tier: number): number => {
       let lo = 1, hi = 80;
@@ -179,7 +187,7 @@ if (process.argv.includes('--worker')) {
   }
   if (want('F')) {
     console.log('\n== F 一仗打多久、经济有没有上限（验收 6；标准难度，1× 速度下的秒数）==');
-    console.log(`硬上限：可建 16 格 × 每格 3 级；每年抽 ${TUNE.drawPerYear} 张、换牌不限次数（一年之内越换越贵）；一边上场最多 ${TUNE.sideCap} 个兵（再多就合并）；商栈的击杀进账每场封顶；援军不超过原队四成。`);
+    console.log(`硬上限：可建 18 格 × 每格 3 级；每年抽 ${TUNE.drawPerYear} 张、换牌不限次数（一年之内越换越贵）；一边上场最多 ${TUNE.sideCap} 个兵（再多就合并）；商栈的击杀进账每场封顶；援军不超过原队四成。`);
     console.log('帝国      认真摆：全部的中位  势均力敌（战力比 0.8–1.25）的中位  第 2 年之后不到 5 秒打完的 | 随手摆：势均力敌的中位');
     for (const e of EMPIRES) {
       const s = S(e, 'greedy'), c = S(e, 'casual');
@@ -201,12 +209,12 @@ if (process.argv.includes('--worker')) {
     }
   }
   if (want('H')) {
-    console.log('\n== H 一局多长（标准难度）；先打谁、神迹值多少（神王难度；都是认真摆）==');
-    console.log('认真摆的机器人挑对手的办法：打得过的里头挑最强的（战力比 1.25 以上），都打不过就挑最弱的。');
-    console.log('帝国      标准：一局打几仗   仗一共打多少分钟（1×） | 神王：专挑最强的打   专挑最弱的打   不放神迹   （对照：认真摆）');
+    console.log('\n== H 一局多长（标准难度，认真摆）；先打谁、神迹值多少（神王难度，会调阵）==');
+    console.log('机器人平常挑对手的办法：打得过的里头挑最强的（战力比 1.25 以上），都打不过就挑最弱的。');
+    console.log('帝国      标准：一局打几仗   仗一共打多少分钟（1×） | 神王：专挑最强的打   专挑最弱的打   不放神迹   （对照：会调阵）');
     for (const e of EMPIRES) {
       const s = S(e, 'greedy');
-      console.log(`${name(e)}          ${f1(s.fights)}          ${f1((s.fights * s.medianSeconds) / 60)}            |            ${pct(S(e, 'strongest', 1).win)}          ${pct(S(e, 'weakest', 1).win)}        ${pct(S(e, 'nomiracle', 1).win)}        （${pct(S(e, 'greedy', 1).win)}）`);
+      console.log(`${name(e)}          ${f1(s.fights)}          ${f1((s.fights * s.medianSeconds) / 60)}            |            ${pct(S(e, 'cStrongest', 1).win)}          ${pct(S(e, 'cWeakest', 1).win)}        ${pct(S(e, 'cNomiracle', 1).win)}        （${pct(S(e, 'combo', 1).win)}）`);
     }
   }
   if (want('I')) {
@@ -238,12 +246,12 @@ if (process.argv.includes('--worker')) {
       const s = S(e, 'greedy');
       console.log(`${name(e)}  ${s.earned.toFixed(0).padStart(6)}     ${s.spend[0]!.toFixed(0).padStart(5)}（${s.counts[0]!.toFixed(1).padStart(4)}）        ${s.spend[1]!.toFixed(0).padStart(5)}（${s.counts[1]!.toFixed(1).padStart(4)}）     ${s.spend[2]!.toFixed(0).padStart(5)}      ${s.counts[2]!.toFixed(1).padStart(4)}`);
     }
-    console.log('拆除值多少（同一个机器人，会拆 − 不拆；不拆的那个岛摆满之后放不下的牌只能卖）：');
+    console.log('拆除值多少（同一个机器人，会拆 − 不拆；不拆的那个岛摆满之后放不下的牌只能卖。标准难度用认真摆，神王难度用会调阵）：');
     console.log('帝国      标准：会拆   不拆    差 | 神王：会拆   不拆    差 | 不拆的机器人（标准）：最后一年手里的金币（中位）  第 10 年之前升满的局');
     for (const e of EMPIRES) {
-      const a = S(e, 'greedy'), b = S(e, 'nodemolish'), c = S(e, 'greedy', 1), d = S(e, 'nodemolish', 1);
+      const a = S(e, 'greedy'), b = S(e, 'nodemolish'), c = S(e, 'combo', 1), d = S(e, 'cNodemolish', 1);
       console.log(`${name(e)}       ${pct(a.win)}   ${pct(b.win)}  ${((a.win - b.win) * 100).toFixed(0).padStart(3)} 点 |      ${pct(c.win)}   ${pct(d.win)}  ${((c.win - d.win) * 100).toFixed(0).padStart(3)} 点 |                        ${b.goldAt[2]!.toFixed(0).padStart(5)}                              ${pct(b.maxedEarly)}`);
     }
-    console.log(`四个帝国合计：标准 ${((all('greedy', (s) => s.win) - all('nodemolish', (s) => s.win)) * 100).toFixed(0)} 点，神王 ${((all('greedy', (s) => s.win, 1) - all('nodemolish', (s) => s.win, 1)) * 100).toFixed(0)} 点。`);
+    console.log(`四个帝国合计：标准 ${((all('greedy', (s) => s.win) - all('nodemolish', (s) => s.win)) * 100).toFixed(0)} 点，神王 ${((all('combo', (s) => s.win, 1) - all('cNodemolish', (s) => s.win, 1)) * 100).toFixed(0)} 点。`);
   }
 }

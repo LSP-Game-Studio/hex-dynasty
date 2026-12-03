@@ -31,6 +31,8 @@ export interface Squad {
   /** 开场的那一下有多重（豹武士头一扑的撕裂、兵马俑接敌的一撞） */
   opener: number;
   from: number;
+  /** 过载：这座建筑战前被点到 3 次以上（血量、伤害已经乘进去了；画面上多一圈光） */
+  surge: boolean;
 }
 export interface TowerSpec {
   from: number;
@@ -118,12 +120,12 @@ function towerPower(tw: TowerSpec): number {
 
 export function evaluate(board: Board, owner: Empire, tier = 1): Eval {
   const T = TUNE;
-  const cas = runCascade(board);
+  const cas = runCascade(board, tier);
   const stats: (HexStats | null)[] = [];
   const ev: Eval = { cascade: cas, stats, gold: 0, oracle: 0, squads: [], towers: [], pyramids: [], bolts: [], calendars: [], altars: [], triggers: new Array<Trigger | null>(HEX_COUNT).fill(null), miracleRate: 1, bountyCap: 0, power: 0, units: 0 };
   const at = (i: number): CardType | null => cardAt(board, i);
   const lv = (i: number): number => LV[Math.max(1, Math.min(3, board.hexes[i]!.level)) - 1]!;
-  const mountains = (i: number): number => NEIGHBORS[i]!.reduce((n, j) => n + (board.hexes[j]!.terrain === 'mountain' ? 1 : 0), 0);
+  const high = (i: number): boolean => board.hexes[i]!.terrain === 'mountain';
 
   // 第一遍：每座异变建筑给邻格什么词条、多强
   for (let i = 0; i < HEX_COUNT; i++) {
@@ -169,8 +171,10 @@ export function evaluate(board: Board, owner: Empire, tier = 1): Eval {
     }
   }
 
-  const addSquad = (i: number, s: Omit<Squad, 'from'>): number => {
-    ev.squads.push({ ...s, from: i });
+  const addSquad = (i: number, s: Omit<Squad, 'from' | 'surge'>): number => {
+    // 过载：被点到 surgeActs 次以上的兵营（和王城的近卫），兵的血量、伤害多一截。巨像、胡狼守卫本来就按充能长，不再叠这一层
+    const surge = cas.acts[i]! >= T.surgeActs && (isTroop(at(i)) || at(i) === 'capital');
+    ev.squads.push({ ...s, hp: s.hp * (surge ? T.surge : 1), dmg: s.dmg * (surge ? T.surge : 1), from: i, surge });
     return ev.squads.length - 1;
   };
   for (let i = 0; i < HEX_COUNT; i++) {
@@ -191,7 +195,7 @@ export function evaluate(board: Board, owner: Empire, tier = 1): Eval {
       case 'capital':
         st.gold = T.capitalGold;
         st.oracle = T.capitalOracle;
-        st.squad = addSquad(i, { kind: 'guard', count: T.capitalGuard, hp: 1.2, dmg: 1.1, rate: 1, armor: 0, shield: 0, traits: { ...NO_TRAITS }, opener: 0 });
+        st.squad = addSquad(i, { kind: 'guard', count: Math.round(T.capitalGuard * (1 + T.capitalCharge * ch)), hp: 1.2, dmg: 1.1, rate: 1, armor: 0, shield: 0, traits: { ...NO_TRAITS }, opener: 0 });
         break;
       case 'farm':
         st.gold = Math.round(T.farmGold * L) + acts;
@@ -209,7 +213,7 @@ export function evaluate(board: Board, owner: Empire, tier = 1): Eval {
         break;
       }
       case 'altar':
-        st.oracle = Math.round(T.altarOracle * L + T.altarMountain * mountains(i));
+        st.oracle = Math.round(T.altarOracle * L * (high(i) ? T.altarMountain : 1));
         ev.miracleRate += T.altarMiracle * L;
         ev.altars.push({ from: i, hexes: [] });
         break;
@@ -234,7 +238,7 @@ export function evaluate(board: Board, owner: Empire, tier = 1): Eval {
         break;
       }
       case 'hoplite': {
-        const n = Math.max(1, Math.round(T.hopliteCount * L * taken[i]!));
+        const n = Math.max(1, Math.round(T.hopliteCount * L * (1 + T.hopliteCharge * ch) * taken[i]!));
         st.taken = Math.round(T.hopliteCount * L * (1 - taken[i]!));
         st.squad = addSquad(i, { kind: 'hoplite', count: n, hp: T.hopliteHp, dmg: dmgOf(T.hopliteDmg), rate: 1, armor: armorOf(0), shield: Math.min(1.5, T.hopliteShield * ch), traits: none, opener: 0 });
         break;
@@ -252,7 +256,7 @@ export function evaluate(board: Board, owner: Empire, tier = 1): Eval {
       }
       case 'bloodaltar': {
         // 两条羽蛇分一份祭品：各自弱一些
-        const k = (1 + T.serpentOffering * Math.sqrt(offerings[i]!)) * (1 + T.serpentCharge * Math.max(0, ch - 1)) * (acts >= 2 ? 0.72 : 1);
+        const k = (1 + T.serpentOffering * Math.sqrt(offerings[i]!)) * (1 + T.serpentCharge * Math.max(0, ch - 1)) * (acts >= 2 ? T.serpentTwin : 1);
         st.squad = addSquad(i, { kind: 'serpent', count: acts >= 2 ? 2 : 1, hp: T.giantHp * 0.78 * L * k, dmg: dmgOf(T.giantDmg * 0.82 * Math.sqrt(L) * k), rate: 1, armor: armorOf(0), shield: 0, traits: none, opener: 0 });
         break;
       }
@@ -267,7 +271,7 @@ export function evaluate(board: Board, owner: Empire, tier = 1): Eval {
         break;
       }
       case 'tower':
-        ev.towers.push({ from: i, kind: 'tower', dmg: T.towerDmg * L * Math.pow(T.towerMountain, Math.min(2, mountains(i))), period: T.towerPeriod / (1 + T.towerCharge * ch), traits: none, volley: 0 });
+        ev.towers.push({ from: i, kind: 'tower', dmg: T.towerDmg * L * (high(i) ? T.towerMountain : 1), period: T.towerPeriod / (1 + T.towerCharge * ch), traits: none, volley: 0 });
         st.tower = ev.towers.length - 1;
         break;
       case 'crossbow':
@@ -279,7 +283,7 @@ export function evaluate(board: Board, owner: Empire, tier = 1): Eval {
         st.pyramid = ev.pyramids.length - 1;
         break;
       case 'thunder': {
-        const dmg = T.thunderDmg * L * (mountains(i) > 0 ? 1.5 : 1) * (acts > 0 ? ch / acts : 1);
+        const dmg = T.thunderDmg * L * (high(i) ? T.thunderMountain : 1) * (acts > 0 ? ch / acts : 1);
         ev.bolts.push({ from: i, n: acts, dmg });
         st.bolt = ev.bolts.length - 1;
         break;

@@ -114,10 +114,26 @@ export function clearHex(h: Hex): void {
   h.half = false;
   h.rot = 0;
 }
+/** 两格上的东西对调（地形和开没开不动）：一格是空的就等于搬过去 */
+export function swapHexes(a: Hex, b: Hex): void {
+  const card = a.card, level = a.level, half = a.half, rot = a.rot;
+  a.card = b.card; a.level = b.level; a.half = b.half; a.rot = b.rot;
+  b.card = card; b.level = level; b.half = half; b.rot = rot;
+}
 /** 这座建筑是几张牌叠出来的：一级 1 张、二级 2 张、三级 4 张，攒着的半级再算 1 张 */
 export function cardsIn(h: Hex): number {
   if (h.card === null || h.level <= 0) return 0;
   return (h.level >= 3 ? 4 : h.level) + (h.half ? 1 : 0);
+}
+
+/** 一张 level 级的牌顶几张一级牌：一级 1、二级 2、三级 4 */
+export function cardsOf(level: number): number {
+  return level >= 3 ? 4 : Math.max(1, level);
+}
+/** 把一座建筑设成"n 张牌叠出来的样子"：1 张一级、2 张二级、3 张二级攒半级、4 张以上三级 */
+export function setCards(h: Hex, n: number): void {
+  h.level = n >= 4 ? 3 : n >= 2 ? 2 : 1;
+  h.half = n === 3;
 }
 
 export function cloneBoard(b: Board): Board {

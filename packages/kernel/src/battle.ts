@@ -13,6 +13,7 @@ import { TUNE } from './content';
 import type { Empire } from './content';
 import { GIANT_KINDS, NO_TRAITS } from './rules';
 import type { Eval, Squad, TowerSpec, TraitSet, Trigger, UnitKind } from './rules';
+import { hexXZ } from './board';
 import { createRng, rngNext } from './rng';
 import type { Rng } from './rng';
 
@@ -244,6 +245,14 @@ function spawnArmy(b: Battle, side: 0 | 1, army: ArmySpec): void {
   let total = 0;
   for (const s of army.ev.squads) total += s.count;
   const c = total > T.sideCap ? Math.ceil(total / T.sideCap) : 1;
+  // 编组：同一座兵营出来的兵站在同一条"道"上（横向挨在一起），道按兵营在岛上的左右位置排开；
+  // 豹武士不占道，一队分成两半列在两翼。巨像、胡狼守卫各自散在前头。
+  const lanes = army.ev.squads.map((s, si) => ({ s, si })).filter(({ s }) => s.count > 0 && !isGiantKind(s.kind) && s.kind !== 'anubis' && s.kind !== 'jaguar');
+  lanes.sort((a, b) => hexXZ(a.s.from)[0] - hexXZ(b.s.from)[0] || a.si - b.si);
+  const span = HALF - 0.6;
+  const laneHalf = Math.max(0.9, Math.min(2.2, span / Math.max(1, lanes.length)));
+  const laneOf = new Map<number, number>();
+  lanes.forEach(({ si }, k) => laneOf.set(si, lanes.length === 1 ? 0 : -(span - laneHalf) + (2 * (span - laneHalf) * k) / (lanes.length - 1)));
   army.ev.squads.forEach((s, si) => {
     if (s.count <= 0) { st.merge.push(1); st.reinforced.push(0); return; }
     const solo = isGiantKind(s.kind) || s.kind === 'anubis';
@@ -256,7 +265,9 @@ function spawnArmy(b: Battle, side: 0 | 1, army: ArmySpec): void {
       // 远程在后、步兵在中、重盾和兵马俑顶在前、巨像打头
       const depth = solo ? 8.4 : ranged ? 2 + rngNext(b.r) * 2.6 : s.kind === 'hoplite' || s.kind === 'terracotta' ? 6.6 + rngNext(b.r) * 1.6 : s.kind === 'jaguar' ? 5.5 + rngNext(b.r) * 2.5 : 4.8 + rngNext(b.r) * 2.4;
       const x = side === 0 ? depth : L - depth;
-      const z = (rngNext(b.r) * 2 - 1) * (HALF - 0.6);
+      const spread = rngNext(b.r) * 2 - 1;
+      const lane = laneOf.get(si);
+      const z = s.kind === 'jaguar' ? (i % 2 === 0 ? 1 : -1) * (span - 0.5 - 0.9 * (spread + 1) / 2) : lane === undefined ? spread * span : Math.max(-span, Math.min(span, lane + spread * laneHalf));
       makeUnit(b, side, s, si, merge, ranged, x, z);
     }
   });
@@ -393,6 +404,8 @@ function hurt(b: Battle, t: Unit, dmg: number, h: Hit, melee: boolean): void {
   }
   t.hp -= d;
   t.hurtT = b.t;
+  // 九头蛇：挨打掉到线就当场长头（咬得更快）；多出来的头咬谁在它出手时算
+  if (t.kind === 'hydra' && t.hp > 0) t.heads = Math.max(t.heads, Math.min(4, 1 + Math.floor((1 - t.hp / t.maxHp) / 0.25)));
   const push = (h.kb / t.scale) * (t.tr.bronze > 0 ? 0.35 : 1);
   if (push > 0.2) {
     const dx = t.x - h.fromX, dz = t.z - h.fromZ;
@@ -721,8 +734,18 @@ export function stepBattle(b: Battle): void {
     }
     if (d > reach) {
       const sp = u.speed * fr * dt;
-      u.x += (dx / d) * sp;
-      u.z += (dz / d) * sp;
+      // 豹武士绕后：盯上对面的远程、离得还远的时候贴着自己那一翼的边线跑，绕过中间的前排，靠近了再切进去
+      if (u.kind === 'jaguar' && t.ranged && !t.elite && Math.abs(dx) > T.flankNear) {
+        const edge = (u.z >= 0 ? 1 : -1) * (HALF - 0.7);
+        const fx = dx, fz = (edge - u.z) * 1.5;
+        const fl = Math.hypot(fx, fz) || 0.001;
+        u.x += (fx / fl) * sp;
+        u.z += (fz / fl) * sp;
+        u.face = Math.atan2(fz, fx);
+      } else {
+        u.x += (dx / d) * sp;
+        u.z += (dz / d) * sp;
+      }
       u.moving = true;
       continue;
     }

@@ -9,9 +9,9 @@ import type { Vec3 } from '@dream/format';
 import { cell, createCanvasMeasure, createUi } from '@dream/ui';
 import type { Rgba, SpriteInfo, Ui, UiProbe } from '@dream/ui';
 import {
-  BATTLE_DT, CARD, DIFFICULTY, EMPIRE, TIER_NAME, TRAITS, TUNE, beginBattle, bestRotFor, bestSpot, canDemolish, canMerge, canMove, canPlace, castMiracle, cloneBoard, createBattle, createMeta, createRng, createRun, demolish, demolishRefund,
+  BATTLE_DT, CARD, DIFFICULTY, EMPIRE, TIER_NAME, TRAITS, TUNE, beginBattle, bestRotFor, bestSpot, buildable, cardsIn, cardsOf, canDemolish, canPlace, castMiracle, cloneBoard, createBattle, createMeta, createRng, createRun, demolish, demolishRefund, drop, dropKind,
   endBattle, evalPlayer,
-  evalRival, expand, growRival, hpShare, merge, mergeRefund, move, parseMeta, redrawCost, upgradeCost, place, playerTier, preset, previewPlace, recordRun, redraw, rivalTier, rotChoices, rotate, sell, serializeMeta, setTarget, stepBattle, takeLoot,
+  evalRival, expand, growRival, hpShare, mergeRefund, parseMeta, redrawCost, upgradeCost, place, playerTier, preset, previewDrop, previewPlace, recordRun, redraw, rivalTier, rotChoices, rotate, sell, serializeMeta, setTarget, stepBattle, takeLoot,
   traitCount, upgrade,
 } from '@hex/kernel';
 import type { Battle, CardType, Cascade, Empire, Eval, Meta, Pulse, Report, Rival, Run, Trait } from '@hex/kernel';
@@ -50,6 +50,8 @@ export interface GameOptions {
 }
 
 const SAVE_KEY = 'hex-dynasty.meta.v2';
+/** 出营列阵演多久（1× 速度下的秒数；跟着倍速走） */
+const MUSTER_SECONDS = 1.5;
 
 export interface GameApi {
   state(): Record<string, unknown>;
@@ -147,6 +149,8 @@ export class Game implements HudHost {
   private toastUntil = 0;
   private shake = 0;
   private acc = 0;
+  /** 出营列阵走了多少秒（-1 = 没在列阵）：连锁演完之后、开打之前，兵从各自的兵营跑到阵位 */
+  private muster = -1;
   private endAt = -1;
   private readyCue = false;
   private readonly frameMs: number[] = [];
@@ -235,9 +239,9 @@ export class Game implements HudHost {
     }
     const b = this.battle;
     if (this.screen === 'ritual' && !this.help) this.stepRitual(real);
-    if (b !== null && this.run !== null && this.screen !== 'ritual') {
+    if (b !== null && this.run !== null && (this.screen !== 'ritual' || this.muster >= 0)) {
       if (this.screen === 'battle' && !this.help) this.stepBattle(b, real);
-      this.world.drawBattle(b, this.screen === 'battle' ? Math.min(1, this.acc / BATTLE_DT) : 1);
+      this.world.drawBattle(b, this.screen === 'battle' ? Math.min(1, this.acc / BATTLE_DT) : 1, this.screen === 'ritual' ? this.muster / MUSTER_SECONDS : 1);
     }
     this.world.update(real, this.cssW / Math.max(1, this.cssH));
     if (this.screen === 'build' || this.screen === 'ritual') {
@@ -312,7 +316,14 @@ export class Game implements HudHost {
     if (build && this.hoverHex >= 0) {
       const card = run.hand[this.selectedCard];
       if (this.dragging >= 0) {
-        color = canMerge(run, this.dragging, this.hoverHex) ? [1.2, 0.95, 0.3] : canMove(run, this.dragging, this.hoverHex) ? [0.4, 1, 0.5] : [1, 0.35, 0.3];
+        // 拖着一座建筑：松手会怎样（并 / 搬 / 换），当场把"松手之后"的连锁和战力亮出来
+        const kind = dropKind(run, this.dragging, this.hoverHex);
+        color = kind === 'merge' ? [1.2, 0.95, 0.3] : kind !== null ? [0.4, 1, 0.5] : this.hoverHex === this.dragging ? [1, 1, 1] : [1, 0.35, 0.3];
+        const after = kind === null ? null : previewDrop(run, this.dragging, this.hoverHex);
+        if (after !== null) {
+          this.preview = this.previewOf(ev, after, this.hoverHex, { upgrade: false, half: false, oriented: false, drop: kind });
+          this.previewEv = after;
+        }
       } else if (card !== undefined && canPlace(run, this.selectedCard, this.hoverHex)) {
         const hx = run.board.hexes[this.hoverHex]!;
         const fresh = hx.card === null;
@@ -321,18 +332,7 @@ export class Game implements HudHost {
         const after = previewPlace(run, this.selectedCard, this.hoverHex, this.placeRot);
         if (after !== null) {
           color = [0.4, 1, 0.5];
-          const p = this.world.hexScreen(this.hoverHex, this.cssW, this.cssH);
-          const u = this.uiScale;
-          const gained = new Set<Trait>();
-          after.stats.forEach((st, i) => {
-            if (st == null || st.traits === null) return;
-            const old = ev.stats[i]?.traits ?? null;
-            for (const t of TRAITS) if (st.traits[t] > 0 && (old === null || old[t] <= 0)) gained.add(t);
-          });
-          this.preview = {
-            hex: this.hoverHex, x: p.x / u, y: p.y / u, dPower: after.power - ev.power, dGold: after.gold - ev.gold, dOracle: after.oracle - ev.oracle, dUnits: after.units - ev.units,
-            dActs: after.cascade.acts.reduce((s, a) => s + a, 0) - ev.cascade.acts.reduce((s, a) => s + a, 0), upgrade: !fresh, half: !fresh && hx.level >= 2 && !hx.half, oriented, traits: TRAITS.filter((t) => gained.has(t)),
-          };
+          this.preview = this.previewOf(ev, after, this.hoverHex, { upgrade: !fresh, half: !fresh && cardsIn(hx) + cardsOf(card.level ?? 1) === 3, oriented, drop: null });
           this.previewEv = after;
         }
       } else if (card !== undefined && (run.board.hexes[this.hoverHex]!.card === null || run.board.hexes[this.hoverHex]!.card === card.type)) color = [1, 0.35, 0.3];
@@ -342,20 +342,43 @@ export class Game implements HudHost {
     if ((before === null) !== (this.preview === null) || (before !== null && this.preview !== null && (before.hex !== this.preview.hex || before.dPower !== this.preview.dPower || before.dActs !== this.preview.dActs))) this.dirty = true;
   }
 
+  /** 指着 hex 试一下（试放一张牌，或者拖着一座建筑）：和现在比差多少 */
+  private previewOf(ev: Eval, after: Eval, hex: number, o: Pick<Preview, 'upgrade' | 'half' | 'oriented' | 'drop'>): Preview {
+    const p = this.world.hexScreen(hex, this.cssW, this.cssH);
+    const u = this.uiScale;
+    const gained = new Set<Trait>();
+    // 拖着建筑时格子上的东西换了位置，"新吃到的词条"按整座岛算：哪种词条吃到的建筑变多了
+    const count = (e: Eval, t: Trait): number => e.stats.reduce((n, st) => n + (st != null && st.traits !== null && st.traits[t] > 0 ? 1 : 0), 0);
+    if (o.drop !== null) { for (const t of TRAITS) if (count(after, t) > count(ev, t)) gained.add(t); }
+    else after.stats.forEach((st, i) => {
+      if (st == null || st.traits === null) return;
+      const old = ev.stats[i]?.traits ?? null;
+      for (const t of TRAITS) if (st.traits[t] > 0 && (old === null || old[t] <= 0)) gained.add(t);
+    });
+    const sum = (e: Eval): number => e.cascade.acts.reduce((s, a) => s + a, 0);
+    return { hex, x: p.x / u, y: p.y / u, dPower: after.power - ev.power, dGold: after.gold - ev.gold, dOracle: after.oracle - ev.oracle, dUnits: after.units - ev.units, dActs: sum(after) - sum(ev), traits: TRAITS.filter((t) => gained.has(t)), ...o };
+  }
+
+  /** 正在出营列阵 */
+  get mustering(): boolean {
+    return this.muster >= 0;
+  }
+
   /** 每帧：岛上每座建筑头顶的小牌子（⚡几次、吃到的词条、能不能叠上去升级），位置跟着镜头走 */
   private updateChips(): void {
     const run = this.run, ev = this.ev;
     const chips: Chip[] = [];
-    if (run !== null && ev !== null && (this.screen === 'build' || this.screen === 'ritual') && !this.scouting) {
+    if (run !== null && ev !== null && (this.screen === 'build' || this.screen === 'ritual') && !this.scouting && this.muster < 0) {
       const show = this.previewEv ?? ev;
       const card = this.screen === 'build' && this.dragging < 0 ? run.hand[this.selectedCard] : undefined;
       const u = this.uiScale;
-      for (let i = 1; i < run.board.hexes.length; i++) {
+      for (let i = 0; i < run.board.hexes.length; i++) {
         const h = run.board.hexes[i]!;
         const st = show.stats[i];
         const built = h.unlocked && h.card !== null;
         if (!built && st == null) continue;
-        const p = this.world.hexScreen(i, this.cssW, this.cssH, 0.95 + (built ? 0.1 * h.level : 0));
+        // 王城的牌子挂在楼身上，不抬到头顶：抬高了会盖住它身后那一格（牌子挡点击）
+        const p = this.world.hexScreen(i, this.cssW, this.cssH, i === 0 ? 1.15 : 0.95 + (built ? 0.1 * h.level : 0));
         const acts = this.screen === 'ritual' ? this.rite?.acts[i] ?? 0 : show.cascade.acts[i]!;
         const tr = st?.traits ?? null;
         chips.push({
@@ -363,7 +386,7 @@ export class Game implements HudHost {
           traits: this.screen === 'ritual' || tr === null || traitCount(tr) === 0 ? [] : TRAITS.filter((t) => tr[t] > 0),
           stack: card !== undefined && built && h.card === card.type && canPlace(run, this.selectedCard, i),
           half: built && h.half === true,
-          stackHalf: built && h.level >= 2 && h.half !== true,
+          stackHalf: built && cardsIn(h) + cardsOf(card?.level ?? 1) === 3,
         });
       }
     }
@@ -395,6 +418,13 @@ export class Game implements HudHost {
       const c = PULSE_COL[p.kind];
       const dim = bright ? 1 : 0.4;
       links.push({ a: p.from, b: p.to, color: [c[0] * dim, c[1] * dim, c[2] * dim], width: bright ? 0.1 : 0.055, lift: p.kind === 'link' ? 0.95 : 0.09 });
+    }
+    // 王令朝哪边射：沿途没有建筑也画一道淡的，看得出它对着哪
+    for (const [from, path] of show.cascade.rays) {
+      if (from !== 0 || path.length === 0) continue;
+      const c = PULSE_COL.royal;
+      const dim = bright ? 0.5 : 0.28;
+      links.push({ a: 0, b: path[path.length - 1]!, color: [c[0] * dim, c[1] * dim, c[2] * dim], width: 0.035, lift: 0.07 });
     }
     this.world.setLinks(links);
   }
@@ -434,13 +464,14 @@ export class Game implements HudHost {
   }
 
   /** 拖完了：from 拖到 to 上 */
-  private drop(from: number, to: number): boolean {
+  private dropOn(from: number, to: number): boolean {
     const run = this.run;
     if (run === null || this.screen !== 'build' || to < 0 || from === to) return false;
-    if (canMerge(run, from, to)) {
+    const kind = dropKind(run, from, to);
+    if (kind === 'merge') {
       const name = CARD[run.board.hexes[to]!.card!].name;
       const back = mergeRefund(run, from, to);
-      merge(run, from, to);
+      drop(run, from, to);
       this.sound.cue('merge');
       this.world.celebrate(to, [1, 0.8, 0.3], true);
       this.selectedHex = to;
@@ -448,16 +479,16 @@ export class Game implements HudHost {
       this.say(`两座并成一座：${name}升到 ${run.board.hexes[to]!.level} 级，空出一格${back > 0 ? `；攒着的半级折成 ${back} 金币` : ''}`, C.brass, 2.4);
       return true;
     }
-    if (canMove(run, from, to)) {
-      move(run, from, to);
+    if (kind !== null) {
+      // 搬到空地上，或者和那一座互换：不花钱；挪了地方的有朝向的建筑顺手对到最好的方向
+      drop(run, from, to);
       this.sound.cue('move');
       this.selectedHex = to;
       this.refresh();
       return true;
     }
     this.sound.cue('error');
-    const a = run.board.hexes[from]!, b = run.board.hexes[to]!;
-    this.say(b.card !== null && b.card === a.card ? '同名还得同级才能并（满级的并不了）。' : b.card !== null ? '只能拖到同名同级的建筑上，或者空地上。' : '搬不过去（那格不能建，或者金币不够）。', C.orange);
+    this.say(to === 0 ? '王城挪不了。' : !run.board.hexes[to]!.unlocked ? '那块地还没开。' : '搬不过去（那格不能建）。', C.orange);
     return false;
   }
 
@@ -489,6 +520,7 @@ export class Game implements HudHost {
     this.previewEv = null;
     this.toast = null;
     this.acc = 0;
+    this.muster = -1;
     this.endAt = -1;
     this.readyCue = false;
     this.world.clearBattle();
@@ -534,16 +566,25 @@ export class Game implements HudHost {
       if (lit > 0) this.sound.note(w);
       this.dirty = true;
     }
-    // 演完了、兵的网格也搭好了：镜头压下去，开打
-    if (rite.t >= rite.duration && (this.world.warming === 0 || rite.t >= rite.duration + 1.5)) {
-      this.rite = null;
-      this.ritual = null;
-      this.screen = 'battle';
-      this.world.setView('battle', run.target);
-      this.sound.cue('horn');
+    // 连锁演完了、兵的网格也搭好了：镜头压下去，两边的兵从各自的兵营出来跑到阵位（出营列阵）
+    if (this.muster < 0 && rite.t >= rite.duration && (this.world.warming === 0 || rite.t >= rite.duration + 1.5)) {
+      this.muster = 0;
+      this.world.setView('battle', run.target, false, 1.38);
       this.sound.ambience(1);
       this.say(`迎战${EMPIRE[run.rivals[run.target]!.empire].short}`, C.brass, 1.6);
       this.dirty = true;
+    } else if (this.muster >= 0) {
+      this.muster += real * this.paramSpeed * this.speed;
+      // 列好了：吹号，开打
+      if (this.muster >= MUSTER_SECONDS) {
+        this.muster = -1;
+        this.rite = null;
+        this.ritual = null;
+        this.screen = 'battle';
+        this.world.setView('battle', run.target);
+        this.sound.cue('horn');
+        this.dirty = true;
+      }
     }
   }
 
@@ -725,7 +766,7 @@ export class Game implements HudHost {
         return true;
       case 'drop': {
         const [from, to] = String(arg).split(',').map(Number);
-        return this.drop(from!, to!);
+        return this.dropOn(from!, to!);
       }
       case 'redraw':
         if (this.screen !== 'build' || !redraw(run)) {
@@ -883,7 +924,7 @@ export class Game implements HudHost {
         return;
       }
       if (this.help) return;
-      // 岛上的格子：按下先记着，松手才算点；按住拖动一座建筑是合并 / 移位
+      // 岛上的格子：按下先记着，松手才算点；按住拖动一座建筑是合并 / 搬走 / 互换
       if (this.screen === 'build' && !this.scouting) this.down = { hex: hexAt(x, y), x, y };
       else if (this.screen === 'battle' && this.battle !== null && this.battle.sides[0].miracle >= 100) {
         this.r.camera.update(this.cssW / Math.max(1, this.cssH));
@@ -925,7 +966,7 @@ export class Game implements HudHost {
       if (this.dragging >= 0) {
         const from = this.dragging;
         this.dragging = -1;
-        if (type === 'up') this.drop(from, hexAt(x, y));
+        if (type === 'up') this.dropOn(from, hexAt(x, y));
         this.updatePreview();
         this.dirty = true;
       } else if (d !== null && type === 'up') this.clickHex(d.hex);
@@ -1016,13 +1057,13 @@ export class Game implements HudHost {
         const run = this.run, b = this.battle, ev = this.ev;
         return {
           screen: this.screen, help: this.help, scouting: this.scouting, selectedCard: this.selectedCard, selectedHex: this.selectedHex, hoverHex: this.hoverHex, dragging: this.dragging,
-          preview: this.preview, placeRot: this.placeRot, demolishArmed: this.demolishArmed, chips: this.chips, ritual: this.ritual, toast: this.toast?.text ?? null, speed: this.speed,
+          mustering: this.mustering, preview: this.preview, placeRot: this.placeRot, demolishArmed: this.demolishArmed, chips: this.chips, ritual: this.ritual, toast: this.toast?.text ?? null, speed: this.speed,
           unlocked: this.meta.unlocked, best: this.meta.best, saved: this.meta.run !== null,
           run: run === null ? null : {
             empire: run.empire, diff: run.diff, phase: run.phase, year: run.year, wins: run.wins, losses: run.losses, hearts: run.hearts, gold: run.gold, oracle: run.oracle, tier: playerTier(run), target: run.target,
-            hand: run.hand.map((x) => x.type), redraws: run.redraws, redrawCost: redrawCost(run), moved: run.moved, expands: run.expands, loot: run.loot?.map((x) => x.type) ?? null,
+            hand: run.hand.map((x) => x.type), redraws: run.redraws, redrawCost: redrawCost(run), expands: run.expands, loot: run.loot?.map((x) => x.type) ?? null,
             rivals: run.rivals.map((x, i) => ({ empire: x.empire, walls: x.walls, tier: rivalTier(x), power: (this.rivalEv[i]?.power ?? 0) * DIFFICULTY[run.diff]!.stat })),
-            hexes: run.board.hexes.map((h, i) => ({ terrain: h.terrain, unlocked: h.unlocked, card: h.card, level: h.level, half: h.half === true, rot: h.rot, buildable: h.terrain !== 'mountain', upgradeCost: Number.isFinite(upgradeCost(run, i)) ? upgradeCost(run, i) : null, refund: demolishRefund(run, i) })),
+            hexes: run.board.hexes.map((h, i) => ({ terrain: h.terrain, unlocked: h.unlocked, card: h.card, level: h.level, half: h.half === true, rot: h.rot, buildable: buildable(h), upgradeCost: Number.isFinite(upgradeCost(run, i)) ? upgradeCost(run, i) : null, refund: demolishRefund(run, i) })),
           },
           ev: ev === null ? null : {
             power: ev.power, units: ev.units, gold: ev.gold, oracle: ev.oracle, acts: ev.cascade.acts, waves: ev.cascade.waves, walls: ev.cascade.walls, links: ev.cascade.links,

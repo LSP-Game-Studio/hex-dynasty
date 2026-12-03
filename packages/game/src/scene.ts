@@ -6,7 +6,7 @@ import { buildEnvMap, skyEnv } from '@dream/engine';
 import type { Instance, Material, Mesh, Renderer } from '@dream/engine';
 import type { Vec3 } from '@dream/format';
 import { Geo, MAT_GLOW, box, buildMesh, cyl, lathe } from '@dream/procgen';
-import { BATTLE_DT, CARD, DIRS, HEX_COUNT, TUNE, hexXZ } from '@hex/kernel';
+import { BATTLE_DT, CARD, DIRS, GIANT_KINDS, HEX_COUNT, TUNE, hexXZ } from '@hex/kernel';
 import type { Battle, BattleEvent, Board, CardType, Empire, PulseKind, Shot, Terrain, Unit } from '@hex/kernel';
 import { TILE_H, buildingGeo, shotGeo, tileGeo, unitGeo, unitKey, wallGeo } from './models';
 import type { UnitLook } from './models';
@@ -36,7 +36,7 @@ const UNIT_SCALE = 1.25;
 /** 六个方向在平面上的角度（atan2(z, x)） */
 const DIR_ANGLE: readonly number[] = DIRS.map(([q, r]) => Math.atan2(Math.sqrt(3) * (r + q / 2), 1.5 * q));
 /** 各种脉冲的颜色 */
-export const PULSE_COL: Readonly<Record<PulseKind, Vec3>> = { pulse: [0.75, 1.5, 0.45], beam: [1.9, 1.5, 0.45], wall: [1.9, 0.7, 0.3], link: [0.5, 1.3, 2.0], blood: [1.9, 0.25, 0.25] };
+export const PULSE_COL: Readonly<Record<PulseKind, Vec3>> = { pulse: [0.75, 1.5, 0.45], beam: [1.9, 1.5, 0.45], wall: [1.9, 0.7, 0.3], link: [0.5, 1.3, 2.0], blood: [1.9, 0.25, 0.25], royal: [2.0, 1.75, 1.1] };
 
 export type View = 'build' | 'ritual' | 'battle' | 'scout';
 
@@ -109,6 +109,9 @@ export class World {
   private readonly rivals: Island[] = [];
   private readonly units = new Map<number, UnitView>();
   private shots: ShotView[] = [];
+  /** 巨像、精英头顶的血条：每个三条（底、血、盾） */
+  private readonly hpBars: Instance[] = [];
+  private hpBarsUsed = 0;
   private readonly bars: Instance[] = [];
   private barsUsed = 0;
   private readonly pillars: Instance[] = [];
@@ -436,8 +439,10 @@ export class World {
   pulse(from: number, to: number, kind: PulseKind, ok: boolean): void {
     const a = this.player.hexes[from]!, b = this.player.hexes[to]!;
     const c = PULSE_COL[kind];
-    const lift = kind === 'link' ? 1.1 : kind === 'beam' ? 0.75 : 0.45;
-    this.r.beams.flash([a.x, a.y + lift, a.z], [b.x, b.y + lift, b.z], { color: c, width: kind === 'beam' ? 0.22 : 0.14, life: 0.34 });
+    // 光束和王令是从高处射出去的粗光；别的是贴着房顶的脉冲
+    const ray = kind === 'beam' || kind === 'royal';
+    const lift = kind === 'link' ? 1.1 : ray ? 0.75 : 0.45;
+    this.r.beams.flash([a.x, a.y + lift, a.z], [b.x, b.y + lift, b.z], { color: c, width: ray ? 0.22 : 0.14, life: 0.34 });
     if (!ok) return;
     b.pop = 1;
     this.r.particles.burst({ position: [b.x, b.y + 0.5, b.z], count: 12, speed: [0.8, 2.6], life: [0.3, 0.7], size: [0.04, 0.1], spread: 1.2, radius: 0.3, color: [c[0], c[1], c[2], 1], colorEnd: [c[0] * 0.5, c[1] * 0.5, c[2] * 0.5, 0], gravity: 3, drag: 1.4, additive: 1, shape: 'spark', stretch: 0.02, priority: 1 });
@@ -456,7 +461,8 @@ export class World {
     this.battleDistance = 22 + 10 * Math.min(1, Math.max(0, (units - 30) / 170));
   }
 
-  setView(view: View, rival: number, snap = false): void {
+  /** zoom：战场机位再拉远多少倍（出营列阵时拉远一点，把两边的岛都收进来） */
+  setView(view: View, rival: number, snap = false, zoom = 1): void {
     this.view = view;
     this.rival = rival;
     const g = this.goal;
@@ -481,8 +487,8 @@ export class World {
       g.pitch = (34 * Math.PI) / 180;
       // 横过来看：屏幕右边 = 进攻方向；再往己方这头偏一点，对手的城落在右上角的远处
       g.yaw = -a - 0.1;
-      g.distance = this.battleDistance;
-      this.shadowBox(cx, cz, 19);
+      g.distance = this.battleDistance * zoom;
+      this.shadowBox(cx, cz, zoom > 1 ? 27 : 19);
     }
     // 给前往战场的箭头指个方向（建造时看得见）
     const [ax, az] = this.fieldToWorld(rival, -0.2, 0);
@@ -572,6 +578,8 @@ export class World {
     for (const s of this.shots) s.inst.remove();
     this.shots = [];
     this.battleTick = -1;
+    for (const bar of this.hpBars) bar.visible = false;
+    this.hpBarsUsed = 0;
   }
 
   /** 岛上一格在世界里的位置（哪一边的岛） */
@@ -684,12 +692,28 @@ export class World {
     return fx;
   }
 
-  /** 每帧：把兵和弹丸摆到位。alpha = 内核的两步之间走到哪了 */
-  drawBattle(b: Battle, alpha: number): void {
+  /**
+   * 每帧：把兵和弹丸摆到位。alpha = 内核的两步之间走到哪了。
+   * muster < 1 = 出营列阵走到哪了（0 = 刚开始）：每个兵从它那座兵营出来，跑到开战时的阵位上——只是画面，内核的仗还没开始走。
+   */
+  drawBattle(b: Battle, alpha: number, muster = 1): void {
     const k = this.rival;
     const [dx, dz] = this.dir(k);
     const base = Math.atan2(dz, dx);
     const t = b.t - BATTLE_DT * (1 - alpha);
+    let bars = 0;
+    const barMesh = this.mesh('bar', () => box([1, 0.03, 1], { col: [1, 1, 1], base: true }).setMat(MAT_GLOW));
+    const bar = (x: number, y: number, z: number, len: number, depth: number, col: Vec3): void => {
+      let inst = this.hpBars[bars];
+      if (inst === undefined) {
+        inst = this.r.addStatic(barMesh, { castShadow: false });
+        this.hpBars.push(inst);
+      }
+      bars++;
+      inst.visible = true;
+      inst.setTint(col[0], col[1], col[2]);
+      inst.setMatrix(trs(this.m, x, y, z, -base, 0, 0, len, 1, depth));
+    };
     for (const u of b.units) {
       let v = this.units.get(u.id);
       const waiting = !u.alive && u.reviveAt >= 0;
@@ -719,11 +743,31 @@ export class World {
         v.tick = b.tick;
       }
       const fx = v.x0 + (v.x1 - v.x0) * alpha, fz = v.z0 + (v.z1 - v.z0) * alpha;
-      const wx = dx * (R0 + fx) - dz * fz, wz = dz * (R0 + fx) + dx * fz;
-      const s = u.scale * UNIT_SCALE;
+      let wx = dx * (R0 + fx) - dz * fz, wz = dz * (R0 + fx) + dx * fz;
+      let s = u.scale * UNIT_SCALE;
       let y = 0, rz = 0, rx = 0;
-      const ry = -(base + u.face);
+      let ry = -(base + u.face);
       const st = b.sides[u.side];
+      if (muster < 1) {
+        // 出营：从自己那座兵营出来（一队里错开一点先后），跑到阵位；刚出门的时候从小长到大
+        const p = Math.max(0, Math.min(1, (muster - v.seed * 0.28) / 0.72));
+        v.inst.visible = p > 0;
+        if (p <= 0) continue;
+        const from = this.hexWorld(u.side, st.squads[u.squad]?.from ?? 0);
+        const e = p * p * (3 - 2 * p);
+        const tx = wx, tz = wz;
+        wx = from[0] + (tx - from[0]) * e;
+        wz = from[2] + (tz - from[2]) * e;
+        if (p < 0.98) ry = -Math.atan2(tz - from[2], tx - from[0]);
+        s *= Math.min(1, 0.35 + p * 4);
+        y = u.kind === 'serpent' ? 0.25 * s : Math.abs(Math.sin(p * (u.kind === 'jaguar' ? 22 : 15) + v.seed * 6.28)) * 0.08 * s * (p < 0.98 ? 1 : 0);
+        v.inst.flash = st.squads[u.squad]?.surge === true ? 0.3 : 0;
+        v.inst.dissolve = 0;
+        v.inst.setTint(1, 1, 1);
+        v.inst.setMatrix(trs(this.m, wx, y, wz, ry, 0, p < 0.98 ? -0.08 : 0, s));
+        continue;
+      }
+      v.inst.visible = true;
       if (u.alive) {
         if (u.kind === 'serpent') y = (0.25 + Math.sin(t * 3 + v.seed * 6.28) * 0.12) * s;
         else if (u.moving) {
@@ -733,7 +777,8 @@ export class World {
         const since = t - u.atkT;
         if (since >= 0 && since < 0.28) rz = (u.ranged ? 0.22 : -0.42) * Math.sin((since / 0.28) * Math.PI);
         const hurt = t - u.hurtT;
-        v.inst.flash = hurt >= 0 && hurt < 0.14 ? -0.9 * (1 - hurt / 0.14) : u.frenzy > 0 || st.moon > 0 ? 0.25 : 0;
+        // 过载的兵身上一直带着一层光
+        v.inst.flash = hurt >= 0 && hurt < 0.14 ? -0.9 * (1 - hurt / 0.14) : u.frenzy > 0 || st.moon > 0 ? 0.25 : st.squads[u.squad]?.surge === true ? 0.16 : 0;
         v.inst.dissolve = 0;
         // 血月：全军泛红；举盾：泛铜绿；灼烧 / 流血 / 致盲各有一点颜色
         if (st.moon > 0) v.inst.setTint(1.5, 0.62, 0.55);
@@ -756,7 +801,22 @@ export class World {
         v.inst.flash = 0;
       }
       v.inst.setMatrix(trs(this.m, wx, y, wz, ry, rx, rz, s));
+      // 巨像和精英头顶一条血条（带盾的再叠一条金的）：一眼看得出大家伙还剩多少
+      if (u.alive && u.elite) {
+        const w = GIANT_KINDS.includes(u.kind) ? 1.7 : 1.0, top = 0.9 * s + 0.45;
+        const f = Math.max(0, Math.min(1, u.hp / u.maxHp));
+        bar(wx, top, wz, w + 0.1, 0.24, [0.03, 0.03, 0.03]);
+        const off = -w / 2 + (w * f) / 2;
+        bar(wx + dx * off, top + 0.012, wz + dz * off, Math.max(0.02, w * f), 0.15, u.side === 0 ? [0.25, 1.0, 0.4] : [1.1, 0.16, 0.14]);
+        if (u.shield > 0) {
+          const g = Math.max(0.02, Math.min(1, u.shield / u.maxHp));
+          const og = -w / 2 + (w * g) / 2;
+          bar(wx + dx * og - dz * -0.11, top + 0.024, wz + dz * og + dx * -0.11, w * g, 0.07, [1.3, 1.0, 0.25]);
+        }
+      }
     }
+    for (let i = bars; i < this.hpBarsUsed; i++) this.hpBars[i]!.visible = false;
+    this.hpBarsUsed = bars;
     for (let i = this.shots.length - 1; i >= 0; i--) {
       const sv = this.shots[i]!, s = sv.shot;
       const p = (t - s.t0) / Math.max(0.01, s.t1 - s.t0);

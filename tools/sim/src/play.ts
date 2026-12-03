@@ -55,7 +55,7 @@ export interface Summary {
   /** 总进账里花掉了几成（平均）；一局的总进账（平均） */
   spent: number;
   earned: number;
-  /** 一局平均：换牌、升级、扩地各花多少金币；换几次牌、花金币升几级、拆几座 */
+  /** 一局平均：换牌、升级、扩地各花多少金币；换几次牌、花金币升几级、拆几座、挪几步 */
   spend: number[];
   counts: number[];
 }
@@ -125,6 +125,6 @@ export function summarize(logs: RunLog[]): Summary {
     spent: mean(logs.map((l) => 1 - l.goldEnd / Math.max(1, l.earned))),
     earned: mean(logs.map((l) => l.earned)),
     spend: [mean(logs.map((l) => l.spend.redraw)), mean(logs.map((l) => l.spend.upgrade)), mean(logs.map((l) => l.spend.expand))],
-    counts: [mean(logs.map((l) => l.spend.redraws)), mean(logs.map((l) => l.spend.upgrades)), mean(logs.map((l) => l.spend.demolished))],
+    counts: [mean(logs.map((l) => l.spend.redraws)), mean(logs.map((l) => l.spend.upgrades)), mean(logs.map((l) => l.spend.demolished)), mean(logs.map((l) => l.spend.moves))],
   };
 }

@@ -11,7 +11,7 @@ function host(run: Run | null, screen: Screen, over: Partial<HudHost> = {}): Hud
   return {
     screen, help: false, meta: createMeta(), run, battle: null, report: null,
     ev: run !== null ? evalPlayer(run) : null, rivalEv: run !== null ? run.rivals.map((_, i) => evalRival(run, i)) : [],
-    selectedCard: 0, selectedHex: -1, hoverHex: -1, dragging: -1, demolishArmed: -1, scouting: false, preview: null, chips: [], ritual: null, toast: null,
+    selectedCard: 0, selectedHex: -1, hoverHex: -1, dragging: -1, demolishArmed: -1, scouting: false, preview: null, mustering: false, chips: [], ritual: null, toast: null,
     cells: { share: cell(0.5), miracle: cell(0), foeMiracle: cell(0) }, titleEmpire: 'egypt', titleDiff: 0, speed: 1, alive: [0, 0], battleSeconds: 0,
     hasIcon: () => false, act: () => undefined, ...over,
   };
@@ -54,13 +54,17 @@ describe('界面树', () => {
   it('试放的预览、头顶的小牌子（⚡ 几次、能叠上去升级）', () => {
     const run = createRun(3, 'egypt', 0);
     const got = ids(buildHud(host(run, 'build', {
-      preview: { hex: 1, x: 100, y: 100, dPower: 4, dGold: 0, dOracle: 0, dUnits: 4, dActs: 2, upgrade: false, half: false, oriented: true, traits: ['sun'] },
+      preview: { hex: 1, x: 100, y: 100, dPower: 4, dGold: 0, dOracle: 0, dUnits: 4, dActs: 2, upgrade: false, half: false, oriented: true, traits: ['sun'], drop: null },
       chips: [{ hex: 2, x: 200, y: 200, acts: 2, changed: true, traits: ['bronze', 'thunder'], stack: false, half: false, stackHalf: false }, { hex: 3, x: 300, y: 200, acts: 0, changed: false, traits: [], stack: true, half: false, stackHalf: true }, { hex: 4, x: 0, y: 0, acts: 0, changed: false, traits: [], stack: false, half: false, stackHalf: false },
         { hex: 5, x: 0, y: 0, acts: 0, changed: false, traits: [], stack: false, half: true, stackHalf: false }],
     })));
     for (const id of ['preview', 'preview-acts', 'acts-2', 'stack-3', 'half-5']) expect(got).toContain(id);
     expect(got).not.toContain('acts-3');
     expect(got).not.toContain('acts-4');
+    // 拖着一座建筑的预览：没有变化也说一句
+    const same = ids(buildHud(host(run, 'build', { preview: { hex: 1, x: 100, y: 100, dPower: 0, dGold: 0, dOracle: 0, dUnits: 0, dActs: 0, upgrade: false, half: false, oriented: false, traits: [], drop: 'swap' } })));
+    expect(same).toContain('preview-same');
+    expect(same).not.toContain('preview-acts');
   });
   it('仪式、开战、战报、战利品、结局、帮助', () => {
     const run = createRun(5, 'greece', 0);

@@ -1,9 +1,9 @@
 // 整套流程的自检：起 Vite、无头 Chrome 打开游戏，照着真人的操作走（鼠标点界面上的按钮和岛上的格子、按住拖、键盘按快捷键）：
 //   A 标题：换帝国、看帮助、开始
 //   B 建造：指着空地看预览（⚡ 连锁 +N、头顶的小牌子）→ 放牌 → 有朝向的牌先转再放、放下再转 → 扩地
-//           → 两座同名同级的拖到一起合并 → 拖到空地移位 → 同名牌叠上去（头顶冒 ⬆；二级上先攒半级 ★★◐，再一张才到三级）→ 花钱升级
+//           → 两座同名同级的拖到一起合并 → 拖到空地搬走、拖到别的建筑上互换（不花钱，拖着就有预览）→ 同名牌叠上去（头顶冒 ⬆；二级上先攒半级 ★★◐，再一张才到三级）→ 花钱升级
 //           → 拆除（点两次才真拆、Esc 取消、王城拆不了、拆完那一格能再放牌、头顶的 ⚡ 当场跟着变）→ 换牌（越换越贵）、卖牌 → 换对手、侦察
-//   C 开战：战前连锁演一两秒 → 战场；点战场放神迹、倍速；输一场（掉一颗心、对手不长）；赢一场（拆一道墙、战利品三选一）
+//   C 开战：战前连锁演一两秒 → 出营列阵一秒半 → 战场；点战场放神迹、倍速；输一场（掉一颗心、对手不长）；赢一场（拆一道墙、战利品三选一）
 //   D 存档：建造阶段刷新页面，接着上一局；旧版本的存档不认
 //   E 四个帝国的神迹各放一次
 //   F 五套招牌连锁：摆好的阵型，核对脉冲、词条、召出来的东西，各截仪式和开战两张
@@ -49,26 +49,26 @@ try {
   await q.click('btn-start', 1000);
   s = await st();
   q.check('开始：古埃及，进了建造，手里四张牌（农庄、金字塔、陵墓 + 一张），三颗心', s.screen === 'build' && s.run.empire === 'egypt' && s.run.hand.length === 4 && s.run.hand[0] === 'farm' && s.run.hand[1] === 'pyramid' && s.run.hand[2] === 'tomb' && s.run.hearts === 3, JSON.stringify(s.run.hand));
-  q.check('开局没有连锁', s.ev.acts.every((a) => a === 0));
+  q.check('开局：王令对着校场，校场开战前被点亮一次', s.ev.acts[hexOf(s, 'barracks')] === 1 && s.ev.acts.reduce((x, y) => x + y, 0) === 1);
   await shot('03-build');
 
   // ───── B 建造 ─────
   const barracks = hexOf(s, 'barracks');
   const near = neighbors(barracks).filter((i) => empties(s).includes(i));
   const far = empties(s).filter((i) => !neighbors(barracks).includes(i));
-  // 农庄指着校场旁边的空地：预览里有"连锁 +1"，校场头顶的牌子变成 ⚡×1
+  // 农庄指着校场旁边的空地（内圈，也挨着王城）：预览里有"连锁 +2"（校场一次、王城一次），校场头顶的牌子变成 ⚡×2
   await q.hoverHex(near[0], 400);
   s = await st();
-  q.check('指着校场旁边：预览说连锁 +1、战力涨', s.preview !== null && s.preview.hex === near[0] && s.preview.dActs === 1 && s.preview.dPower > 0, JSON.stringify(s.preview));
-  q.check('校场头顶的牌子：⚡×1，标着"变了"', s.chips.some((c) => c.hex === barracks && c.acts === 1 && c.changed) && (await probe(`acts-${barracks}`)) !== null);
+  q.check('指着校场旁边：预览说连锁 +2、战力涨', s.preview !== null && s.preview.hex === near[0] && s.preview.dActs === 2 && s.preview.dPower > 0, JSON.stringify(s.preview));
+  q.check('校场头顶的牌子：⚡×2，标着"变了"；王城头顶也多了一块', s.chips.some((c) => c.hex === barracks && c.acts === 2 && c.changed) && s.chips.some((c) => c.hex === 0 && c.acts === 1 && c.changed) && (await probe(`acts-${barracks}`)) !== null && (await probe('acts-0')) !== null);
   await shot('04-preview-chain');
   if (far.length > 0) {
     await q.hoverHex(far[0], 300);
-    q.check('指着离校场远的空地：没有连锁', (await st()).preview.dActs === 0);
+    q.check('指着离校场远的空地：只点亮王城（连锁 +1）', (await st()).preview.dActs === 1);
   }
   await q.clickHex(near[0], 400);
   s = await st();
-  q.check('点下去：农庄放下了，校场开战前会被点亮一次', s.run.hexes[near[0]].card === 'farm' && s.ev.acts[barracks] === 1 && s.run.hand.length === 3);
+  q.check('点下去：农庄放下了，校场开战前会被点亮两次（王令一次、农庄一次）', s.run.hexes[near[0]].card === 'farm' && s.ev.acts[barracks] === 2 && s.run.hand.length === 3);
   // 金字塔：有朝向。先给的是最好的朝向；按 R 转一下再放；放下之后选中它再转
   const spot = empties(s).find((i) => neighbors(i).includes(0)) ?? empties(s)[0];
   await q.hoverHex(spot, 400);
@@ -120,19 +120,38 @@ try {
   s = await st();
   q.check('松手：两座并成一座二级的，原来那格空了，不花钱', s.run.hexes[e2].card === 'tower' && s.run.hexes[e2].level === 2 && s.run.hexes[e1].card === null && s.dragging === -1);
   const goldBefore = s.run.gold;
-  // 移位：拖到空地上；每年头一次免费
+  // 移位：拖到空地上，不花钱、不限次数；拖着的时候就看得到松手之后的样子
   release = await dragHex(q, e2, e3);
+  s = await st();
+  q.check('拖着悬在空地上：有预览，说的是"搬到这里"', s.preview !== null && s.preview.drop === 'move' && s.preview.hex === e3 && (await probe('preview')) !== null);
   await release();
   s = await st();
-  q.check('拖到空地：搬过去了，等级跟着走，头一次免费', s.run.hexes[e3].card === 'tower' && s.run.hexes[e3].level === 2 && s.run.hexes[e2].card === null && s.run.gold === goldBefore && s.run.moved === true);
+  q.check('拖到空地：搬过去了，等级跟着走，不花钱', s.run.hexes[e3].card === 'tower' && s.run.hexes[e3].level === 2 && s.run.hexes[e2].card === null && s.run.gold === goldBefore);
   release = await dragHex(q, e3, e2);
   await release();
   s = await st();
-  q.check('再搬一次：收钱了', s.run.hexes[e2].card === 'tower' && s.run.gold < goldBefore);
+  q.check('再搬一次：还是不花钱', s.run.hexes[e2].card === 'tower' && s.run.hexes[e3].card === null && s.run.gold === goldBefore);
+  // 互换：拖到不同名的建筑上，两座对调
+  const powerBefore = s.ev.power;
   release = await dragHex(q, e2, barracks);
+  s = await st();
+  q.check('拖着悬在别的建筑上：预览说的是"互换位置"，战力差和松手之后对得上', s.preview !== null && s.preview.drop === 'swap');
+  const dPower = s.preview?.dPower ?? NaN;
+  await shot('06b-drag-swap');
   await release();
   s = await st();
-  q.check('拖到不同名的建筑上：不动', s.run.hexes[e2].card === 'tower' && s.run.hexes[barracks].card === 'barracks');
+  q.check('拖到不同名的建筑上：两座互换，等级跟着走，不花钱', s.run.hexes[barracks].card === 'tower' && s.run.hexes[barracks].level === 2 && s.run.hexes[e2].card === 'barracks' && s.run.gold === goldBefore);
+  q.check('互换之后的战力 = 拖着时预览的战力', Math.abs(s.ev.power - powerBefore - dPower) < 1e-6, `${s.ev.power - powerBefore} / ${dPower}`);
+  release = await dragHex(q, barracks, e2);
+  await release();
+  s = await st();
+  q.check('换回来：和原来一样', s.run.hexes[e2].card === 'tower' && s.run.hexes[barracks].card === 'barracks' && Math.abs(s.ev.power - powerBefore) < 1e-6);
+  release = await dragHex(q, e2, 0);
+  s = await st();
+  q.check('拖着悬在王城上：没有预览', s.preview === null);
+  await release();
+  s = await st();
+  q.check('拖到王城上：不动', s.run.hexes[e2].card === 'tower' && s.run.hexes[0].card === 'capital');
   // 同名牌叠上去：那座建筑头顶冒 ⬆
   await q.cheat('hand', ['tower']);
   await sleep(250);
@@ -213,30 +232,40 @@ try {
   q.check('再按一次 Delete：拆了', s.run.hexes[lot].card === null && s.demolishArmed === -1);
   // 拆掉农庄：校场头顶的 ⚡ 当场没了；放回去又有了
   const farmAt = near[0];
-  q.check('拆之前：校场开战前被点亮一次，头顶有 ⚡ 的牌子', s.ev.acts[barracks] === 1 && (await probe(`acts-${barracks}`)) !== null);
+  const lit0 = s.ev.acts[barracks];
+  q.check('拆之前：校场开战前被农庄点亮，头顶有 ⚡ 的牌子', lit0 >= 1 && (await probe(`acts-${barracks}`)) !== null, `${lit0}`);
   await q.clickHex(farmAt, 300);
   await q.page.mouse.move(40, 600);
   await q.click('btn-demolish', 250);
   await q.click('btn-demolish', 400);
   s = await st();
-  q.check('拆了农庄：连锁当场断了，校场头顶的 ⚡ 没了', s.run.hexes[farmAt].card === null && s.ev.acts.every((a) => a === 0) && !s.chips.some((c) => c.acts > 0) && (await probe(`acts-${barracks}`)) === null);
+  q.check('拆了农庄：它那一道当场没了，校场头顶的 ⚡ 少一次', s.run.hexes[farmAt].card === null && s.ev.acts[barracks] === lit0 - 1 && s.chips.every((c) => c.hex !== barracks || c.acts === lit0 - 1));
   await q.cheat('hand', ['farm']);
   await sleep(200);
   await q.clickHex(farmAt, 300);
   await q.page.mouse.move(40, 600);
   s = await st();
-  q.check('农庄放回去：连锁又接上了', s.run.hexes[farmAt].card === 'farm' && s.ev.acts[barracks] === 1);
+  q.check('农庄放回去：连锁又接上了', s.run.hexes[farmAt].card === 'farm' && s.ev.acts[barracks] === lit0);
   // 王城拆不了
   await q.clickHex(0, 300);
   await q.page.mouse.move(40, 600);
   s = await st();
-  q.check('选中王城：面板上没有「拆除」，按 Delete 也没用', s.selectedHex === 0 && (await probe('btn-demolish')) === null);
+  q.check('选中王城：面板上没有「拆除」，按 Delete 也没用；有「转王令」', s.selectedHex === 0 && (await probe('btn-demolish')) === null && (await probe('btn-rotate')) !== null);
+  const decree0 = s.run.hexes[0].rot;
+  await q.click('btn-rotate', 300);
+  s = await st();
+  q.check('点「转王令」：王令转了一格', s.run.hexes[0].rot === (decree0 + 1) % 6, `${decree0} → ${s.run.hexes[0].rot}`);
+  await shot('07e-decree');
+  await q.act('rotate', 0); await q.act('rotate', 0); await q.act('rotate', 0); await q.act('rotate', 0); await q.act('rotate', 0);
+  await sleep(150);
+  s = await st();
+  q.check('再转五格：回到原来的方向，王城还选着', s.run.hexes[0].rot === decree0 && s.selectedHex === 0);
   await q.key('Delete', 250);
   await q.key('Delete', 250);
   s = await st();
   q.check('王城还在', s.run.hexes[0].card === 'capital' && s.demolishArmed === -1);
   await q.key('Escape', 150);
-  q.check('圣山上放不了牌', await q.page.evaluate(() => { const g = window.__game; const s = g.state(); const m = s.run.hexes.findIndex((h, i) => i > 0 && h.unlocked && !h.buildable); return m < 0 || !g.canPlace(0, m); }));
+  q.check('圣山上能放牌（它是一块可建的高地）', await q.page.evaluate(() => { const g = window.__game; const s = g.state(); const m = s.run.hexes.findIndex((h, i) => i > 0 && h.unlocked && h.terrain === 'mountain' && h.card === null); return s.run.hexes.every((h) => h.buildable) && (m < 0 || s.run.hand.length === 0 || g.canPlace(0, m)); }));
   // 换牌、卖牌
   const g4 = (await st()).run.gold;
   q.check('换牌头一次 15 金币', (await st()).run.redrawCost === 15);
@@ -269,9 +298,15 @@ try {
   q.check('开战：先进战前连锁', s.screen === 'ritual' && s.ritual !== null && s.ritual.total === totalActs && totalActs > 0, JSON.stringify(s.ritual));
   await sleep(500);
   await shot('09-ritual');
+  // 连锁演完：出营列阵（兵从各自的兵营跑到阵位，内核的仗还没开始走）
+  await q.waitFor(() => window.__game.state().mustering === true, 20000);
+  await sleep(500);
+  s = await st();
+  q.check('连锁演完先出营列阵：还没开打，标题换成「出营列阵」，画面上已经有兵了', s.screen === 'ritual' && s.mustering === true && s.battle.t === 0 && (await probe('ritual-title')) !== null && (await q.page.evaluate(() => window.__game.perf().units)) > 0);
+  await shot('09b-muster');
   await q.waitFor(() => window.__game.state().screen === 'battle', 20000);
   const ritualMs = Date.now() - t0;
-  q.check('连锁演了一两秒就开打', ritualMs > 1300 && ritualMs < 3200, `${ritualMs} ms`);
+  q.check('连锁加列阵三四秒就开打', ritualMs > 2600 && ritualMs < 5200, `${ritualMs} ms`);
   s = await st();
   q.check('战场上两边都有兵', s.battle.alive[0] > 0 && s.battle.alive[1] > 0, JSON.stringify(s.battle.alive));
   await sleep(1800);

@@ -1,8 +1,8 @@
 // 会玩一整局的机器人。它只走 @hex/kernel 给玩家的那些函数（place / merge / rotate / redraw / expand / beginBattle …），
 // 所以它量出来的就是玩家面对的那套规则。换一个 Policy 就是另一种打法。
 import {
-  ARCS, BALANCED, CARD, HEX_COUNT, MAX_LEVEL, MAX_TIER, TUNE, beginBattle, bestPlacement, bestRot, bestSpot, bestSwap, boardValue, buildable, canDemolish, canMerge, canMove, canPlace, castMiracle, createRun, demolish,
-  emptyHexes, endBattle, evalPlayer, evalRival, evaluate, expand, expandCost, merge, move, place, playerTier, redraw, redrawCost, rivalAlive, rivalPower, rivalTier, rotChoices, rotate, runBattle, sell,
+  ARCS, BALANCED, CARD, HEX_COUNT, MAX_LEVEL, MAX_TIER, TUNE, beginBattle, bestPlacement, bestRot, bestSpot, bestSwap, boardValue, buildable, canDemolish, canMerge, canMove, canPlace, castMiracle, createRun, demolish, drop,
+  emptyHexes, endBattle, evalPlayer, evalRival, evaluate, expand, expandCost, merge, place, playerTier, previewDrop, redraw, redrawCost, rivalAlive, rivalPower, rivalTier, rotChoices, rotate, runBattle, sell,
   setTarget, takeLoot, tuneRots, upgrade, upgradeCost, validHexes, yearsLeft,
 } from '@hex/kernel';
 import type { Battle, Empire, Run, Weights } from '@hex/kernel';
@@ -18,7 +18,7 @@ export interface Policy {
   place: 'score' | 'casual' | 'random' | 'none';
   weights: Weights;
   redraw: boolean;
-  /** 每年把有朝向的建筑重新对一遍、用掉免费移位、能并的并 */
+  /** 每年开战前把岛重排一遍：能涨分的合并都并上，反复挑涨分最多的一步挪（搬到空地或两座互换，不花钱），到不涨为止；再把有朝向的建筑对一遍 */
   combo: boolean;
   /** weakest 挑最弱的；strongest 挑最强的；sure 挑打得过的里头最强的（战力比 1.25 以上），都打不过就挑最弱的 */
   target: 'weakest' | 'strongest' | 'sure';
@@ -80,11 +80,13 @@ export interface Spend {
   redraws: number;
   upgrades: number;
   demolished: number;
+  /** 挪了几步（搬到空地、两座互换） */
+  moves: number;
 }
 
 /** 卖牌、拆除这类"换回金币"的进账，记到这一局的总进账里 */
 let refunds = 0;
-let spend: Spend = { redraw: 0, upgrade: 0, expand: 0, redraws: 0, upgrades: 0, demolished: 0 };
+let spend: Spend = { redraw: 0, upgrade: 0, expand: 0, redraws: 0, upgrades: 0, demolished: 0, moves: 0 };
 function sellCard(run: Run, i: number): void {
   const g = run.gold;
   if (sell(run, i)) refunds += run.gold - g;
@@ -125,7 +127,7 @@ function placeAll(run: Run, p: Policy, rnd: () => number): void {
     const tier = playerTier(run);
     let bi = -1, bh = -1, br = 0, bv = -Infinity;
     for (let i = 0; i < run.hand.length; i++) {
-      const type = run.hand[i]!.type;
+      const type = run.hand[i]!.type, lv = run.hand[i]!.level ?? 1;
       const valid = validHexes(run.board, type);
       if (valid.length === 0) continue;
       if (p.place === 'random') {
@@ -135,12 +137,12 @@ function placeAll(run: Run, p: Policy, rnd: () => number): void {
         // 手里的牌按顺序来：这一张随便指三格，挑战力最高的
         for (let k = 0; k < 3; k++) {
           const h = valid[Math.floor(rnd() * valid.length)]!;
-          const pl = bestRot(run.board, run.empire, tier, type, h, { power: 1, oracle: 0, gold: 0 }, yl);
+          const pl = bestRot(run.board, run.empire, tier, type, h, { power: 1, oracle: 0, gold: 0 }, yl, lv);
           if (pl.value > bv) { bv = pl.value; bi = i; bh = h; br = pl.rot; }
         }
         break;
       } else {
-        const pl = bestPlacement(run.board, run.empire, tier, type, w, yl);
+        const pl = bestPlacement(run.board, run.empire, tier, type, w, yl, lv);
         if (pl !== null && pl.value > bv) { bv = pl.value; bi = i; bh = pl.hex; br = pl.rot; }
       }
     }
@@ -183,7 +185,7 @@ function swapIn(run: Run, w: Weights): boolean {
   for (let c = 0; c < run.hand.length; c++) {
     const type = run.hand[c]!.type;
     if (run.hand.findIndex((x) => x.type === type) !== c || validHexes(run.board, type).length > 0) continue;
-    const s = bestSwap(run.board, run.empire, tier, type, w, yl);
+    const s = bestSwap(run.board, run.empire, tier, type, w, yl, run.hand[c]!.level ?? 1);
     if (s !== null && s.gain > bg && canDemolish(run, s.hex)) { bg = s.gain; bc = c; bh = s.hex; br = s.rot; }
   }
   if (bc < 0) return false;
@@ -192,6 +194,33 @@ function swapIn(run: Run, w: Weights): boolean {
   refunds += run.gold - g;
   spend.demolished++;
   return place(run, bc, bh, br);
+}
+
+/** 一年里最多挪这么多步（一步 = 把所有"搬到空地 / 两座互换"试一遍、挑涨分最多的） */
+const REARRANGE_STEPS = 8;
+/** 重排：每一步照着拖拽预览（previewDrop，和玩家看到的一样）挑涨分最多的那一挪，涨不动了就停。返回挪了几步 */
+function rearrange(run: Run, w: Weights): number {
+  const yl = yearsLeft(run);
+  const hexes = run.board.hexes;
+  let n = 0;
+  for (; n < REARRANGE_STEPS; n++) {
+    const base = boardValue(evalPlayer(run), w, yl);
+    let bf = -1, bt = -1, bg = 0.5;
+    for (let f = 1; f < HEX_COUNT; f++) {
+      if (!hexes[f]!.unlocked || hexes[f]!.card === null) continue;
+      for (let t = 1; t < HEX_COUNT; t++) {
+        // 互换是对称的：两座都有建筑时只试一次
+        if (!canMove(run, f, t) || (hexes[t]!.card !== null && t < f)) continue;
+        const ev = previewDrop(run, f, t);
+        if (ev === null) continue;
+        const g = boardValue(ev, w, yl) - base;
+        if (g > bg) { bg = g; bf = f; bt = t; }
+      }
+    }
+    if (bf < 0) break;
+    drop(run, bf, bt);
+  }
+  return n;
 }
 
 function buildPhase(run: Run, p: Policy, rnd: () => number): void {
@@ -258,31 +287,26 @@ function buildPhase(run: Run, p: Policy, rnd: () => number): void {
     spend.upgrades++;
     upgrade(run, best);
   }
+  // 认真的每年把王令对到最值的方向（转向不花钱；随手摆、乱摆的不管它，开局对着校场就一直对着）
+  if (smart && !p.combo) {
+    const h = run.board.hexes[0]!;
+    const was = h.rot;
+    let best = was, bv = boardValue(evalPlayer(run), w, yearsLeft(run)) + 1e-6;
+    for (const r of rotChoices(run.board, 0)) {
+      if (r === was) continue;
+      h.rot = r;
+      const v = boardValue(evalPlayer(run), w, yearsLeft(run));
+      if (v > bv) { bv = v; best = r; }
+    }
+    h.rot = was;
+    if (best !== was) rotate(run, 0, best);
+  }
   if (p.combo) {
     const yl = yearsLeft(run), tier = playerTier(run);
     // 能让分数涨的合并
     for (let k = 0; k < 3 && mergeBest(run, w, false); k++) { /* 并到不涨为止 */ }
-    // 每年一次免费移位：挑涨分最多的那一步
-    if (!run.moved) {
-      const base = boardValue(evaluate(run.board, run.empire, tier), w, yl);
-      let bf = -1, bt = -1, bg = 0.5;
-      for (let f = 1; f < HEX_COUNT; f++) {
-        const a = run.board.hexes[f]!;
-        if (!a.unlocked || a.card === null) continue;
-        for (let t = 1; t < HEX_COUNT; t++) {
-          if (!canMove(run, f, t)) continue;
-          const b = run.board.hexes[t]!;
-          b.card = a.card; b.level = a.level; b.rot = a.rot;
-          const kc: typeof a.card = a.card, kl = a.level;
-          a.card = null; a.level = 0;
-          const g = boardValue(evaluate(run.board, run.empire, tier), w, yl) - base;
-          a.card = kc; a.level = kl;
-          b.card = null; b.level = 0; b.rot = 0;
-          if (g > bg) { bg = g; bf = f; bt = t; }
-        }
-      }
-      if (bf >= 0) move(run, bf, bt);
-    }
+    // 移位不花钱：反复挑涨分最多的那一步，到不涨为止
+    spend.moves += rearrange(run, w);
     // 有朝向的建筑重新对一遍（对完的朝向经 rotate() 写回去）
     const snapshot = run.board.hexes.map((h) => h.rot);
     tuneRots(run.board, run.empire, tier, w, yl);
@@ -326,7 +350,7 @@ function loot(run: Run, p: Policy, rnd: () => number): void {
     let v = -1e9;
     if (p.place !== 'score') v = rnd() + (i === 0 && p.place === 'casual' ? 0.5 : 0);
     else if (valid.length === 0) v = 0;
-    else v = bestPlacement(run.board, run.empire, tier, c.type, p.weights, yl)?.value ?? 0;
+    else v = bestPlacement(run.board, run.empire, tier, c.type, p.weights, yl, c.level ?? 1)?.value ?? 0;
     if (v > bv) { bv = v; best = i; }
   });
   takeLoot(run, best);
@@ -335,7 +359,7 @@ function loot(run: Run, p: Policy, rnd: () => number): void {
 export function playRun(seed: number, empire: Empire, diff: number, p: Policy, onYear?: (run: Run) => void): RunLog {
   const run = createRun(seed, empire, diff);
   const rnd = lcg(seed ^ 0x5bd1e995);
-  const log: RunLog = { empire, result: 'lost', year: 1, losses: 0, fights: [], earned: run.gold, goldEnd: 0, spend: { redraw: 0, upgrade: 0, expand: 0, redraws: 0, upgrades: 0, demolished: 0 } };
+  const log: RunLog = { empire, result: 'lost', year: 1, losses: 0, fights: [], earned: run.gold, goldEnd: 0, spend: { redraw: 0, upgrade: 0, expand: 0, redraws: 0, upgrades: 0, demolished: 0, moves: 0 } };
   refunds = 0;
   spend = log.spend;
   const phase = (): Run['phase'] => run.phase;

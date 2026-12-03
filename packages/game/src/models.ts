@@ -53,6 +53,13 @@ export function tileGeo(t: Terrain, seed: number, built: boolean, ground: Vec3):
       g.add(CONE(0.17 * s, 0.3 * s, r() < 0.5 ? COL.leaf : COL.leafDark, x, h + 0.1 * s, z, 6));
       g.add(CONE(0.12 * s, 0.24 * s, COL.leaf, x, h + 0.26 * s, z, 6));
     }
+  } else if (t === 'mountain' && built) {
+    // 建了东西的圣山：山头削平成一块高台，边上留三座小石峰
+    for (let i = 0; i < 3; i++) {
+      const [x, z] = edge(i * 2 + 1, 0.74);
+      const s = 0.16 + r() * 0.08;
+      g.add(lathe([[s, h], [s * 0.62, h + s * 1.5], [0, h + s * 2.6]], 5, { col: [mul(top, 0.8), mul(top, 1.05), c(COL.white)], radial: [1, 0.8, 1.1, 0.9, 1] }).translate(x, 0, z));
+    }
   } else if (t === 'mountain') {
     g.add(lathe([[0.72, h], [0.5, h + 0.45], [0.22, h + 0.95], [0, h + 1.25]], 6, { col: [mul(top, 0.8), mul(top, 0.95), mul(top, 1.2), c(COL.white)], radial: [1, 0.82, 1.08, 0.9, 1.05, 0.86] }));
     g.add(lathe([[0.4, h], [0.26, h + 0.4], [0, h + 0.72]], 5, { col: [mul(top, 0.75), mul(top, 0.9), mul(top, 1.1)], radial: [1, 0.8, 1.1, 0.9, 1] }).translate(0.42, 0, 0.36));

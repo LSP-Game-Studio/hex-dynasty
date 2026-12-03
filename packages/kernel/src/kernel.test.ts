@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ALL_CARDS, CARD, DIFFICULTY, EMPIRES, HEX_COUNT, MAX_ACTS, PRESETS, TUNE, beginBattle, bestSwap, canDemolish, canMerge, canPlace, cardsIn, cloneBoard, createBattle, createMeta, createRng, createRun, demolish, demolishRefund,
-  endBattle, evalPlayer, evaluate, expand, findWalls, generateBoard, growRival, linkTarget, merge, mergeRefund, move, parseMeta, place, playerTier, preset, recordRun, redraw, redrawCost, redrawPrice, rngInt, rotate, runBattle,
+  axisDir, ALL_CARDS, CARD, DIFFICULTY, EMPIRES, HEX_COUNT, MAX_ACTS, PRESETS, TUNE, beginBattle, bestSwap, canDemolish, canMerge, canMove, canPlace, cardsIn, cloneBoard, createBattle, createMeta, createRng, createRun, deckWeights, decreeDirs, demolish, demolishRefund, drop, dropKind,
+  endBattle, evalPlayer, evaluate, expand, findWalls, generateBoard, growRival, linkTarget, lootLevel, lootPool, merge, mergeRefund, move, parseMeta, place, playerTier, preset, previewDrop, previewPlace, recordRun, redraw, redrawCost, redrawPrice, rngInt, rotate, runBattle,
   runCascade, sell, serializeMeta, stepBattle, takeLoot, tierOf, upgrade, upgradeCost, validHexes,
 } from './index';
 import type { Board, CardType, Squad } from './index';
@@ -18,39 +18,158 @@ function put(b: Board, hex: number, card: CardType, level = 1, rot = 0): void {
 }
 
 describe('连锁：怎么走', () => {
-  it('农庄向周围六格各发一道；王城和空地不收', () => {
+  it('农庄向周围六格各发一道；王城也收，空地不收', () => {
     const b = blank();
     put(b, 1, 'farm'); put(b, 2, 'barracks'); put(b, 7, 'tower');
     const c = runCascade(b);
     expect(c.acts[2]).toBe(1);
     expect(c.acts[7]).toBe(1);
-    expect(c.acts[0]).toBe(0);
-    expect(c.pulses.length).toBe(2);
+    expect(c.acts[0]).toBe(1);
+    expect(c.pulses.length).toBe(3);
     expect(c.waves).toBe(1);
+    // 王城被点亮：近卫多一截
+    expect(evaluate(b, 'qin').squads[0]).toMatchObject({ kind: 'guard', count: Math.round(TUNE.capitalGuard * (1 + TUNE.capitalCharge * TUNE.farmPlains)) });
+  });
+  it('王城的王令：朝一个方向点亮沿途所有建筑；第二阶两道、第三阶三道，互隔 120°', () => {
+    const b = blank();
+    // 从王城出发：方向 0 是 3、11；方向 2 是 5、15；方向 4 是 1、7
+    put(b, 3, 'barracks'); put(b, 11, 'tower'); put(b, 5, 'barracks'); put(b, 15, 'tower'); put(b, 7, 'tower'); put(b, 4, 'barracks');
+    const lit = (tier: number): number[] => runCascade(b, tier).pulses.filter((p) => p.kind === 'royal' && p.ok).map((p) => p.to).sort((x, y) => x - y);
+    expect(lit(1)).toEqual([3, 11]);
+    expect(lit(2)).toEqual([3, 5, 11, 15]);
+    expect(lit(3)).toEqual([3, 5, 7, 11, 15]);
+    expect(decreeDirs(5, 3)).toEqual([5, 1, 3]);
+    // 转一下：对着 4（方向 1），13 上没有建筑
+    b.hexes[0]!.rot = 1;
+    expect(lit(1)).toEqual([4]);
+    // 估值走的是同一套：第二阶多出来的那一道也算进去
+    b.hexes[0]!.rot = 0;
+    expect(evaluate(b, 'qin', 2).cascade.acts[5]).toBe(1);
+    expect(evaluate(b, 'qin', 1).cascade.acts[5]).toBe(0);
+  });
+  it('王城不挡光：金字塔、方尖碑的光点亮它之后接着往前走；星环塔不连王城', () => {
+    const b = blank();
+    b.hexes[0]!.rot = 1;
+    // 方尖碑在 6 朝东（方向 0）：正前方先过王城，再到 3
+    put(b, 17, 'farm'); put(b, 6, 'obelisk', 1, 0); put(b, 3, 'barracks');
+    const c = runCascade(b);
+    expect(c.pulses.filter((p) => p.from === 6 && p.kind === 'beam').map((p) => p.to).sort((x, y) => x - y)).toEqual([0, 3]);
+    expect([c.acts[0], c.acts[3]]).toEqual([1, 1]);
+    put(b, 9, 'starring', 1, 0);
+    expect(linkTarget(b, 9)).not.toBe(0);
+  });
+  it('祭坛直传：脉冲沿原方向穿过去，点亮身后的第一座建筑；不在一条线上跳来的不传', () => {
+    const b = blank();
+    b.hexes[0]!.rot = 1;
+    // 18–1–2–10 是一条直线：农庄在 18，祭坛在 1，身后 2 空着、10 上一座校场
+    put(b, 18, 'farm'); put(b, 1, 'altar'); put(b, 10, 'barracks');
+    let c = runCascade(b);
+    expect(c.acts[1]).toBe(1);
+    expect(c.acts[10]).toBe(1);
+    expect(c.pulses.find((p) => p.from === 1)).toMatchObject({ to: 10, wave: 1, kind: 'pulse' });
+    // 三级祭坛传出去的更强
+    b.hexes[1]!.level = 3;
+    c = runCascade(b);
+    expect(c.charge[10]).toBeCloseTo(TUNE.farmPlains * TUNE.relayPower[2]!, 5);
+    // 两座祭坛排成一线：一路传下去，不回头
+    b.hexes[1]!.level = 1;
+    put(b, 2, 'altar');
+    c = runCascade(b);
+    expect([c.acts[1], c.acts[2], c.acts[10]]).toEqual([1, 1, 1]);
+    expect(c.waves).toBe(3);
+    // 星环塔隔空跳来的（不在一条轴线上）不传
+    const d = blank();
+    d.hexes[0]!.rot = 1;
+    put(d, 7, 'farm'); put(d, 8, 'starring', 1, 10); put(d, 10, 'altar'); put(d, 11, 'barracks'); put(d, 12, 'barracks'); put(d, 3, 'barracks');
+    expect(axisDir(8, 10)).toBe(-1);
+    const e = runCascade(d);
+    expect(e.acts[10]).toBe(1);
+    expect(e.pulses.some((p) => p.from === 10)).toBe(false);
+  });
+  it('长城上的祭坛：狼烟穿过去还是这道墙的狼烟，不会回头把墙再点一遍', () => {
+    const b = blank();
+    b.hexes[0]!.rot = 1;
+    put(b, 18, 'beacon'); put(b, 1, 'altar'); put(b, 2, 'tower'); put(b, 10, 'beacon'); put(b, 17, 'farm');
+    const c = runCascade(b);
+    // 农庄点 18：狼烟扫到 1、2、10 各一次；祭坛把狼烟往前递给 2（多一次），仅此而已
+    expect([c.acts[18], c.acts[1], c.acts[2], c.acts[10]]).toEqual([1, 1, 2, 1]);
+  });
+  it('王城能当长城的一头：一座烽火台放在过王城的轴线上就成墙', () => {
+    const b = blank();
+    b.hexes[0]!.rot = 1;
+    // 17–6–0–3–11 是一条直线：烽火台在 17，农庄在 16 点它
+    put(b, 17, 'beacon'); put(b, 16, 'farm');
+    expect(findWalls(b)).toEqual([[17, 6, 0]]);
+    let c = runCascade(b);
+    // 农庄点烽火台，狼烟扫到王城
+    expect([c.acts[17], c.acts[0]]).toEqual([1, 1]);
+    // 墙中间放一座校场：它也挨着农庄，墙被从两处点着，三座各亮两次
+    put(b, 6, 'barracks');
+    c = runCascade(b);
+    expect([c.acts[17], c.acts[6], c.acts[0]]).toEqual([2, 2, 2]);
+    // 不在过王城的轴线上的烽火台连不上王城；光有王城没有烽火台也不成墙
+    b.hexes[17]!.card = null;
+    put(b, 8, 'beacon');
+    expect(findWalls(b)).toEqual([]);
+    b.hexes[8]!.card = null;
+    // 两道墙都过王城：一道的狼烟扫到王城，另一道跟着亮
+    put(b, 17, 'beacon'); put(b, 13, 'beacon'); put(b, 4, 'tower');
+    expect(findWalls(b).map((w) => w.join('-')).sort()).toEqual(['0-4-13', '17-6-0']);
+    expect(runCascade(b).acts[4]).toBeGreaterThanOrEqual(1);
+  });
+  it('过载：出兵的建筑被点到 3 次以上，兵的血量、伤害多一截', () => {
+    const b = blank();
+    b.hexes[0]!.rot = 1;
+    put(b, 2, 'barracks'); put(b, 1, 'farm'); put(b, 3, 'farm'); put(b, 9, 'farm');
+    let ev = evaluate(b, 'qin');
+    expect(ev.cascade.acts[2]).toBe(3);
+    const hot = ev.squads[ev.stats[2]!.squad]!;
+    expect(hot).toMatchObject({ surge: true, hp: TUNE.surge, dmg: TUNE.surge });
+    b.hexes[9]!.card = null;
+    ev = evaluate(b, 'qin');
+    expect(ev.squads[ev.stats[2]!.squad]).toMatchObject({ surge: false, hp: 1, dmg: 1 });
+  });
+  it('圣山能建：祭坛、雷神殿、箭楼建在上面更强；不挡光、不挡墙', () => {
+    const b = blank();
+    b.hexes[0]!.rot = 1;
+    put(b, 2, 'altar'); put(b, 9, 'tower'); put(b, 8, 'thunder'); put(b, 1, 'farm');
+    const flat = evaluate(b, 'greece');
+    for (const i of [2, 9, 8]) b.hexes[i]!.terrain = 'mountain';
+    const high = evaluate(b, 'greece');
+    expect(high.oracle - flat.oracle).toBe(Math.round(TUNE.altarOracle * TUNE.altarMountain) - TUNE.altarOracle);
+    expect(high.towers[0]!.dmg).toBeCloseTo(flat.towers[0]!.dmg * TUNE.towerMountain, 5);
+    expect(high.bolts[0]!.dmg).toBeCloseTo(flat.bolts[0]!.dmg * TUNE.thunderMountain, 5);
+    const run = createRun(5, 'egypt');
+    const m = run.board.hexes.findIndex((h, i) => i > 0 && h.unlocked && h.terrain === 'mountain');
+    run.hand = [{ type: 'altar', loot: false }];
+    expect(canPlace(run, 0, m)).toBe(true);
+    expect(place(run, 0, m)).toBe(true);
   });
   it('二级农庄隔一拍再发一次', () => {
     const b = blank();
     put(b, 1, 'farm', 2); put(b, 2, 'barracks');
     const c = runCascade(b);
     expect(c.acts[2]).toBe(2);
-    expect(c.pulses.map((p) => p.wave)).toEqual([0, 2]);
+    expect(c.pulses.filter((p) => p.to === 2).map((p) => p.wave)).toEqual([0, 2]);
   });
-  it('金字塔朝正前方射一道光：沿途的建筑都亮，圣山挡住', () => {
+  it('金字塔朝正前方射一道光：沿途的建筑都亮（王城也亮），圣山不挡', () => {
     const b = blank();
+    b.hexes[0]!.rot = 1;
     // 17–6–0–3–11 是一条直线（方向 0 = 朝东）
     put(b, 17, 'pyramid', 1, 0); put(b, 6, 'barracks'); put(b, 3, 'tower'); put(b, 11, 'barracks');
     let c = runCascade(b);
-    expect([c.acts[6], c.acts[3], c.acts[11]]).toEqual([1, 1, 1]);
+    expect([c.acts[6], c.acts[0], c.acts[3], c.acts[11]]).toEqual([1, 1, 1, 1]);
     b.hexes[3]!.card = null;
     b.hexes[3]!.terrain = 'mountain';
     c = runCascade(b);
-    expect([c.acts[6], c.acts[11]]).toEqual([1, 0]);
+    expect([c.acts[6], c.acts[11]]).toEqual([1, 1]);
     // 转个方向就照不到了
     b.hexes[17]!.rot = 3;
     expect(runCascade(b).acts[6]).toBe(0);
   });
   it('方尖碑：朝前方三个方向各折一道，打到那个方向上的第一座建筑，威力 +30%，不回射来处', () => {
     const b = blank();
+    b.hexes[0]!.rot = 2;
     // 方尖碑在 3 朝东：三道光打到 10、11、12；农庄在 4 点它
     put(b, 4, 'farm'); put(b, 3, 'obelisk', 1, 0); put(b, 10, 'tower'); put(b, 11, 'tower'); put(b, 12, 'tower');
     const c = runCascade(b);
@@ -73,9 +192,11 @@ describe('连锁：怎么走', () => {
     const c = runCascade(b);
     expect([c.acts[18], c.acts[1], c.acts[2], c.acts[10]]).toEqual([1, 1, 1, 1]);
     expect(c.pulses.filter((p) => p.kind === 'wall').map((p) => [p.to, p.wave])).toEqual([[1, 1], [2, 2], [10, 3]]);
-    // 中间隔着圣山就连不成
+    // 圣山不挡墙；中间隔着没开的地才连不成
     b.hexes[2]!.card = null;
     b.hexes[2]!.terrain = 'mountain';
+    expect(findWalls(b)).toEqual([[18, 1, 2, 10]]);
+    b.hexes[2]!.unlocked = false;
     expect(findWalls(b)).toEqual([]);
   });
   it('星环塔：把收到的脉冲传给恰好隔两格的那一座；邻格的词条也带过去', () => {
@@ -95,14 +216,14 @@ describe('连锁：怎么走', () => {
 
 describe('连锁：什么样的环都会停', () => {
   const check = (b: Board): void => {
-    const c = runCascade(b);
+    const c = runCascade(b, 3);
     for (const a of c.acts) expect(a).toBeLessThanOrEqual(MAX_ACTS);
-    // 收下的脉冲不超过 18 座 × 4 次；送到的也有界
-    expect(c.pulses.filter((p) => p.ok).length).toBeLessThanOrEqual(18 * MAX_ACTS);
+    // 收下的脉冲不超过 19 座 × 4 次；送到的也有界
+    expect(c.pulses.filter((p) => p.ok).length).toBeLessThanOrEqual(HEX_COUNT * MAX_ACTS);
     expect(c.pulses.length).toBeLessThan(1200);
     expect(c.waves).toBeLessThan(64);
     // 再算一遍，一模一样
-    expect(runCascade(b)).toEqual(c);
+    expect(runCascade(b, 3)).toEqual(c);
   };
   it('两座星环塔互相连着（A↔B）', () => {
     const b = blank();
@@ -130,9 +251,9 @@ describe('连锁：什么样的环都会停', () => {
       for (let i = 1; i < HEX_COUNT; i++) {
         const h = b.hexes[i]!;
         h.unlocked = true;
-        if (h.terrain === 'mountain' || rngInt(r, 10) === 0) continue;
+        if (rngInt(r, 10) === 0) continue;
         // 传导和起点多放一些，专挑容易成环的
-        const loopy: CardType[] = ['starring', 'obelisk', 'beacon', 'farm', 'pyramid', 'bloodaltar'];
+        const loopy: CardType[] = ['starring', 'obelisk', 'beacon', 'farm', 'pyramid', 'bloodaltar', 'altar'];
         h.card = rngInt(r, 2) === 0 ? loopy[rngInt(r, loopy.length)]! : ALL_CARDS[rngInt(r, ALL_CARDS.length)]!;
         h.level = 1 + rngInt(r, 3);
         h.rot = CARD[h.card].orient === 'link' ? rngInt(r, HEX_COUNT) : rngInt(r, 6);
@@ -222,12 +343,13 @@ describe('五套招牌连锁', () => {
 });
 
 describe('一局的规则', () => {
-  it('开局：一座校场、四张牌、没有连锁；同一个种子同一局', () => {
+  it('开局：一座校场、四张牌，王令对着校场；同一个种子同一局', () => {
     for (const e of EMPIRES) {
       const run = createRun(77, e);
       expect(run.hand.length).toBe(4);
       expect(run.board.hexes.filter((h) => h.card !== null).length).toBe(2);
-      expect(evalPlayer(run).cascade.pulses.length).toBe(0);
+      const barracks = run.board.hexes.findIndex((h) => h.card === 'barracks');
+      expect(evalPlayer(run).cascade.pulses.map((p) => [p.from, p.to, p.kind])).toEqual([[0, barracks, 'royal']]);
       expect(createRun(77, e)).toEqual(run);
       expect(run.rivals.map((r) => r.empire).sort()).toEqual(EMPIRES.filter((x) => x !== e).slice().sort());
     }
@@ -267,15 +389,16 @@ describe('一局的规则', () => {
     // 满级了叠不上去
     expect(canPlace(run, 0, b)).toBe(false);
     expect(canPlace(run, 0, 0)).toBe(false);
-    // 移位：头一次免费，第二次收钱
+    // 移位：不花钱、不限次数
     const to = empty();
     const g0 = run.gold;
     expect(move(run, a, to)).toBe(true);
-    expect(run.gold).toBe(g0);
     expect(move(run, to, a)).toBe(true);
-    expect(run.gold).toBe(g0 - TUNE.moveCost);
+    expect(move(run, a, to)).toBe(true);
+    expect(move(run, to, a)).toBe(true);
+    expect(run.gold).toBe(g0);
     expect(upgrade(run, a)).toBe(true);
-    expect(run.gold).toBe(g0 - TUNE.moveCost - TUNE.levelCost[0]!);
+    expect(run.gold).toBe(g0 - TUNE.levelCost[0]!);
     expect(expand(run, 0)).toBe(true);
     expect(run.board.hexes.filter((h) => h.unlocked).length).toBe(10);
     // 换牌不限次数，一年之内越换越贵（每次乘 redrawGrow），钱不够就换不了
@@ -292,6 +415,148 @@ describe('一局的规则', () => {
     expect(redraw(run)).toBe(false);
     expect(sell(run, 0)).toBe(true);
     expect(run.hand.length).toBe(TUNE.drawPerYear - 1);
+  });
+  it('拖：同名同级的并，空地搬过去，别的建筑互换；王城、没开的地不行；试拖不改岛', () => {
+    const run = createRun(6, 'qin');
+    const free = run.board.hexes.map((h, i) => (i > 0 && h.unlocked && h.card === null && h.terrain !== 'mountain' ? i : -1)).filter((i) => i >= 0);
+    const [a, b, c, d] = free as [number, number, number, number];
+    Object.assign(run.board.hexes[a]!, { card: 'tower', level: 2, half: true, rot: 0 });
+    Object.assign(run.board.hexes[b]!, { card: 'farm', level: 3, half: false, rot: 0 });
+    Object.assign(run.board.hexes[c]!, { card: 'tower', level: 2, half: false, rot: 0 });
+    const locked = run.board.hexes.findIndex((h) => !h.unlocked);
+    expect(dropKind(run, a, c)).toBe('merge');
+    expect(dropKind(run, a, b)).toBe('swap');
+    expect(dropKind(run, a, d)).toBe('move');
+    expect(dropKind(run, a, 0)).toBe(null);
+    expect(dropKind(run, 0, d)).toBe(null);
+    expect(dropKind(run, a, locked)).toBe(null);
+    expect(dropKind(run, d, a)).toBe(null);
+    expect(dropKind(run, a, a)).toBe(null);
+    // 能并的两座不算"挪"；空地和别的建筑都挪得过去
+    expect([canMove(run, a, c), canMove(run, a, b), canMove(run, a, d)]).toEqual([false, true, true]);
+    // 试拖：给出松手之后的样子，岛和金币原样
+    const snap = JSON.stringify(run);
+    const now = evalPlayer(run);
+    const merged = previewDrop(run, a, c)!;
+    expect(merged.towers.length).toBe(now.towers.length - 1);
+    expect(previewDrop(run, a, b)).not.toBe(null);
+    expect(previewDrop(run, a, 0)).toBe(null);
+    expect(JSON.stringify(run)).toBe(snap);
+    // 互换：等级、半级都跟着走，不花钱；换回来和原来一模一样
+    const g0 = run.gold;
+    expect(drop(run, a, b)).toBe('swap');
+    expect(run.board.hexes[b]).toMatchObject({ card: 'tower', level: 2, half: true });
+    expect(run.board.hexes[a]).toMatchObject({ card: 'farm', level: 3, half: false });
+    expect(drop(run, b, a)).toBe('swap');
+    expect(run.gold).toBe(g0);
+    expect(JSON.stringify(run)).toBe(snap);
+    // 试拖和真拖是一回事
+    const want = previewDrop(run, a, d)!;
+    expect(drop(run, a, d)).toBe('move');
+    expect(evalPlayer(run).power).toBe(want.power);
+    // 不在建造阶段拖不动
+    run.phase = 'loot';
+    expect(dropKind(run, d, a)).toBe(null);
+  });
+  it('拖：挪了地方的有朝向的建筑顺手对到最好的方向；原来的方向一样好就不动', () => {
+    const run = createRun(5, 'egypt');
+    for (const h of run.board.hexes) { h.unlocked = true; h.terrain = 'plains'; if (h.card !== 'capital') { h.card = null; h.level = 0; } }
+    // 17–6–0–3–11 是一条直线（方向 0 = 朝东）：金字塔在 17，校场在 6 和 3
+    Object.assign(run.board.hexes[17]!, { card: 'pyramid', level: 1, rot: 0 });
+    Object.assign(run.board.hexes[6]!, { card: 'barracks', level: 1 });
+    Object.assign(run.board.hexes[3]!, { card: 'barracks', level: 1 });
+    expect(evalPlayer(run).cascade.acts[6]! + evalPlayer(run).cascade.acts[3]!).toBe(2);
+    // 搬到线的另一头：朝东就射出岛外了，对到朝西
+    expect(drop(run, 17, 11)).toBe('move');
+    expect(run.board.hexes[11]).toMatchObject({ card: 'pyramid', rot: 3 });
+    expect(evalPlayer(run).cascade.acts[6]! + evalPlayer(run).cascade.acts[3]!).toBe(2);
+    // aim = false：朝向原样带过去
+    expect(drop(run, 11, 17, false)).toBe('move');
+    expect(run.board.hexes[17]!.rot).toBe(3);
+    expect(evalPlayer(run).cascade.acts[6]).toBe(0);
+  });
+  it('带星级的牌：二级的顶两张、三级的顶四张，照张数叠，封顶三级', () => {
+    const run = createRun(6, 'qin');
+    const free = run.board.hexes.map((h, i) => (i > 0 && h.unlocked && h.card === null ? i : -1)).filter((i) => i >= 0);
+    const [a, b, c] = free as [number, number, number];
+    const give = (level: number): void => { run.hand = [{ type: 'pyramid', loot: true, level }]; };
+    // 空地上放下去就是那一级
+    give(2); expect(place(run, 0, a)).toBe(true);
+    expect(run.board.hexes[a]).toMatchObject({ card: 'pyramid', level: 2, half: false });
+    give(3); expect(place(run, 0, b)).toBe(true);
+    expect(run.board.hexes[b]).toMatchObject({ card: 'pyramid', level: 3, half: false });
+    // 满级了叠不上去
+    give(2); expect(canPlace(run, 0, b)).toBe(false);
+    // 一级 + 二级的牌 = 三张：二级攒半级；再来一张一级的到三级
+    run.hand = [{ type: 'pyramid', loot: true }];
+    expect(place(run, 0, c)).toBe(true);
+    give(2);
+    expect(previewPlace(run, 0, c)).not.toBe(null);
+    expect(place(run, 0, c)).toBe(true);
+    expect(run.board.hexes[c]).toMatchObject({ level: 2, half: true });
+    expect(cardsIn(run.board.hexes[c]!)).toBe(3);
+    run.hand = [{ type: 'pyramid', loot: true }];
+    expect(place(run, 0, c)).toBe(true);
+    expect(run.board.hexes[c]).toMatchObject({ level: 3, half: false });
+    // 二级 + 二级的牌 = 四张：直接三级；多出来的不退
+    give(2); expect(place(run, 0, a)).toBe(true);
+    expect(run.board.hexes[a]).toMatchObject({ level: 3, half: false });
+    // 拆掉按张数退
+    expect(demolishRefund(run, a)).toBe(4 * TUNE.demolishGold);
+  });
+  it('在场入池：缴获的别国牌摆在岛上、没到三级，就进抽牌和换牌的牌堆；到了三级或者拆掉就退出', () => {
+    const run = createRun(8, 'greece');
+    run.gold = 1e6;
+    const spot = run.board.hexes.findIndex((h, i) => i > 0 && h.unlocked && h.card === null);
+    expect(lootPool(run)).toEqual([]);
+    const drawn = (): Set<string> => {
+      const seen = new Set<string>();
+      for (let k = 0; k < 60; k++) { run.redraws = 0; redraw(run); for (const c of run.hand) seen.add(c.type); }
+      return seen;
+    };
+    expect(drawn().has('beacon')).toBe(false);
+    run.hand = [{ type: 'beacon', loot: true }];
+    expect(place(run, 0, spot)).toBe(true);
+    expect(lootPool(run)).toEqual(['beacon']);
+    // 本国的专属牌在场不算入池
+    expect(deckWeights('greece', false, lootPool(run)).types).toContain('beacon');
+    expect(deckWeights('greece', false, lootPool(run)).weights.at(-1)).toBe(TUNE.lootPoolWeight);
+    expect(drawn().has('beacon')).toBe(true);
+    run.hand = [{ type: 'beacon', loot: false }];
+    redraw(run);
+    // 抽到的别国牌标着"别国"
+    for (let k = 0; k < 80 && !run.hand.some((c) => c.type === 'beacon'); k++) { run.redraws = 0; redraw(run); }
+    expect(run.hand.find((c) => c.type === 'beacon')).toMatchObject({ loot: true });
+    // 升到三级：退出
+    run.board.hexes[spot]!.level = 3;
+    expect(lootPool(run)).toEqual([]);
+    expect(drawn().has('beacon')).toBe(false);
+    // 拆掉：退出
+    run.board.hexes[spot]!.level = 1;
+    expect(lootPool(run)).toEqual(['beacon']);
+    expect(demolish(run, spot)).toBe(true);
+    expect(lootPool(run)).toEqual([]);
+  });
+  it('战利品里败者的专属牌：中后期带二级、三级', () => {
+    expect([1, 4, 5, 8, 9, 14].map(lootLevel)).toEqual([1, 1, 2, 2, 3, 3]);
+    const run = createRun(9, 'egypt');
+    const win = (): void => {
+      const b = beginBattle(run, false, true)!;
+      for (const u of b.units) u.hp = u.side === 1 ? 0.001 : 1e9;
+      runBattle(b);
+      endBattle(run, b);
+    };
+    win();
+    expect(run.year).toBe(2);
+    expect(run.loot![0]).toMatchObject({ loot: true });
+    expect(run.loot![0]!.level).toBe(undefined);
+    takeLoot(run, -1);
+    run.year = TUNE.lootLevelAt[0] - 1;
+    win();
+    expect(run.loot![0]).toMatchObject({ loot: true, level: 2 });
+    expect(run.loot![1]!.level).toBe(undefined);
+    takeLoot(run, 0);
+    expect(run.hand.at(-1)).toMatchObject({ loot: true, level: 2 });
   });
   it('拆除：除了王城都能拆，那一格空出来、能再放牌；每张叠进去的牌退一份钱', () => {
     const run = createRun(5, 'egypt');
@@ -426,7 +691,7 @@ describe('一局的规则', () => {
 });
 
 describe('战场', () => {
-  const line = (count: number, o: Partial<Squad> = {}): Squad => ({ kind: 'line', count, hp: 1, dmg: 1, rate: 1, armor: 0, shield: 0, traits: { bronze: 0, sun: 0, bandage: 0, obsidian: 0, thunder: 0 }, opener: 0, from: 1, ...o });
+  const line = (count: number, o: Partial<Squad> = {}): Squad => ({ kind: 'line', count, hp: 1, dmg: 1, rate: 1, armor: 0, shield: 0, traits: { bronze: 0, sun: 0, bandage: 0, obsidian: 0, thunder: 0 }, opener: 0, from: 1, surge: false, ...o });
   const army = (squads: Squad[]) => ({ ...evaluate(blank(), 'qin'), squads, units: 0 });
   it('同一个种子同一场；换一个种子不一样', () => {
     const run = (seed: number): string => {

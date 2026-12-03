@@ -4,7 +4,7 @@
 import { NO_TRAITS, TUNE, createBattle, runBattle, squadPower } from '@hex/kernel';
 import type { Eval, Squad, TowerSpec, TraitSet } from '@hex/kernel';
 
-const line = (count: number, traits: Partial<TraitSet> = {}, extra: Partial<Squad> = {}): Squad => ({ kind: 'line', count, hp: 1, dmg: 1, rate: 1, armor: 0, shield: 0, traits: { ...NO_TRAITS, ...traits }, opener: 0, from: 1, ...extra });
+const line = (count: number, traits: Partial<TraitSet> = {}, extra: Partial<Squad> = {}): Squad => ({ kind: 'line', count, hp: 1, dmg: 1, rate: 1, armor: 0, shield: 0, traits: { ...NO_TRAITS, ...traits }, opener: 0, from: 1, surge: false, ...extra });
 function army(squads: Squad[], o: Partial<Eval> = {}): Eval {
   return { cascade: { acts: [], charge: [], pulses: [], waves: 0, walls: [], links: [], rays: [] }, stats: [], gold: 0, oracle: 0, squads, towers: [], pyramids: [], bolts: [], calendars: [], altars: [], triggers: new Array(19).fill(null), miracleRate: 0, bountyCap: 0, power: 0, units: 0, ...o };
 }

@@ -3,21 +3,23 @@
 // 整个 Run 是纯数据（JSON 存得下），所有改动都走这里的函数；同一个种子、同一串操作 → 同一局。
 import { CARD, DIFFICULTY, EMPIRE, EMPIRES, EMPIRE_CARDS, MAX_LEVEL, TUNE } from './content';
 import type { CardType, Empire } from './content';
-import { ARCS, HEX_COUNT, buildable, cardsIn, clearHex, generateBoard } from './board';
+import { ARCS, HEX_COUNT, buildable, cardsIn, clearHex, cloneBoard, generateBoard, swapHexes } from './board';
 import type { Board } from './board';
 import { evaluate, tierOf } from './rules';
 import type { Eval } from './rules';
 import { createBattle } from './battle';
 import type { Battle } from './battle';
-import { applyPlace, drawCard, growRival, rivalTier, rotChoices } from './ai';
+import { aimHex, applyPlace, drawCard, growRival, rivalTier, rotChoices } from './ai';
 import type { Rival } from './ai';
 import { createRng, rngInt } from './rng';
 import type { Rng } from './rng';
 
 export interface Card {
   type: CardType;
-  /** 从败者手里缴获的 */
+  /** 别国的专属牌：从败者手里缴获的，或者它在场之后从牌堆里抽到的 */
   loot: boolean;
+  /** 这张牌自己带几级（缺省一级）：中后期的战利品带二级、三级 */
+  level?: number;
 }
 export interface Report {
   won: boolean;
@@ -51,8 +53,6 @@ export interface Run {
   board: Board;
   hand: Card[];
   redraws: number;
-  /** 今年的免费移位用掉没有 */
-  moved: boolean;
   expands: number;
   rivals: Rival[];
   target: number;
@@ -76,6 +76,8 @@ const clampDiff = (d: number): number => Math.max(0, Math.min(DIFFICULTY.length 
 export function createRun(seed: number, empire: Empire, diff = 0): Run {
   const r = createRng(seed);
   const board = generateBoard(r);
+  // 开局王令对着那座校场
+  aimHex(board, empire, 1, 0);
   const d = DIFFICULTY[clampDiff(diff)]!;
   const rivals: Rival[] = EMPIRES.filter((e) => e !== empire).map((e) => {
     const rv: Rival = { empire: e, board: generateBoard(r), oracle: 0, walls: TUNE.walls, bank: 0 };
@@ -88,7 +90,7 @@ export function createRun(seed: number, empire: Empire, diff = 0): Run {
     v: 2, seed, s: r.s, empire, diff: clampDiff(diff), year: 1, wins: 0, losses: 0, hearts: TUNE.hearts,
     gold: 30, oracle: 0, board,
     hand: [{ type: def.start, loot: false }, { type: def.hand[0], loot: false }, { type: def.hand[1], loot: false }, { type: drawCard(r, empire), loot: false }],
-    redraws: 0, moved: false, expands: 0, rivals, target: 0, phase: 'build', loot: null, last: null,
+    redraws: 0, expands: 0, rivals, target: 0, phase: 'build', loot: null, last: null,
   };
   run.s = r.s;
   run.target = weakestRival(run);
@@ -137,13 +139,13 @@ export function canPlace(run: Run, handIdx: number, hex: number): boolean {
 export function place(run: Run, handIdx: number, hex: number, rot = 0): boolean {
   if (!canPlace(run, handIdx, hex)) return false;
   const c = run.hand.splice(handIdx, 1)[0]!;
-  applyPlace(run.board, c.type, hex, rot);
+  applyPlace(run.board, c.type, hex, rot, c.level ?? 1);
   return true;
 }
 /** 试放一下：放完之后这座岛是什么样（不改 run） */
 export function previewPlace(run: Run, handIdx: number, hex: number, rot = 0): Eval | null {
   if (!canPlace(run, handIdx, hex)) return null;
-  const undo = applyPlace(run.board, run.hand[handIdx]!.type, hex, rot);
+  const undo = applyPlace(run.board, run.hand[handIdx]!.type, hex, rot, run.hand[handIdx]!.level ?? 1);
   const ev = evaluate(run.board, run.empire, playerTier(run));
   undo();
   return ev;
@@ -153,7 +155,7 @@ export function bestRotFor(run: Run, handIdx: number, hex: number): number {
   if (!canPlace(run, handIdx, hex)) return 0;
   const h = run.board.hexes[hex]!;
   if (h.card !== null) return h.rot;
-  const undo = applyPlace(run.board, run.hand[handIdx]!.type, hex, 0);
+  const undo = applyPlace(run.board, run.hand[handIdx]!.type, hex, 0, run.hand[handIdx]!.level ?? 1);
   let best = 0, bv = -Infinity;
   for (const r of rotChoices(run.board, hex)) {
     h.rot = r;
@@ -165,6 +167,31 @@ export function bestRotFor(run: Run, handIdx: number, hex: number): number {
 }
 
 /** 今年第 n 次换牌（n 从 0 数）的价：一年之内越换越贵，过年归零；不限次数，钱够就能换 */
+/**
+ * 在场入池：缴获来的别国专属牌摆在岛上、还有没到三级的，这种牌就进自己的抽牌 / 换牌堆（权重是本国专属牌的一半）；
+ * 全都升到三级了或者拆光了就退出去。返回眼下在池里的那几种。
+ */
+export function lootPool(run: Run): CardType[] {
+  const out: CardType[] = [];
+  for (let i = 1; i < HEX_COUNT; i++) {
+    const h = run.board.hexes[i]!;
+    if (!h.unlocked || h.card === null || h.level >= MAX_LEVEL) continue;
+    const e = CARD[h.card].empire;
+    if (e !== null && e !== run.empire && !out.includes(h.card)) out.push(h.card);
+  }
+  return out;
+}
+/** 从自己的牌堆里抽一张（含在场入池的别国牌） */
+function drawOwn(run: Run, r: Rng): Card {
+  const type = drawCard(r, run.empire, false, lootPool(run));
+  const e = CARD[type].empire;
+  return { type, loot: e !== null && e !== run.empire };
+}
+/** 第 year 年的战利品里那张败者的专属牌带几级 */
+export function lootLevel(year: number): number {
+  return year >= TUNE.lootLevelAt[1] ? 3 : year >= TUNE.lootLevelAt[0] ? 2 : 1;
+}
+
 export function redrawPrice(n: number): number {
   return Math.round(TUNE.redrawCost * TUNE.redrawGrow ** n);
 }
@@ -179,7 +206,7 @@ export function redraw(run: Run): boolean {
   run.redraws++;
   const r = rngOf(run);
   run.hand = [];
-  for (let i = 0; i < TUNE.drawPerYear; i++) run.hand.push({ type: drawCard(r, run.empire), loot: false });
+  for (let i = 0; i < TUNE.drawPerYear; i++) run.hand.push(drawOwn(run, r));
   keep(run, r);
   return true;
 }
@@ -198,22 +225,15 @@ export function expand(run: Run, arc: number): boolean {
   return true;
 }
 
-export function moveCost(run: Run): number {
-  return run.moved ? TUNE.moveCost : 0;
-}
+/** 能不能把 from 上的建筑挪到 to 上：to 是空地就搬过去，to 上有别的建筑就互换（能并的两座不算——那是合并）。不花钱、不限次数 */
 export function canMove(run: Run, from: number, to: number): boolean {
-  const a = run.board.hexes[from], b = run.board.hexes[to];
-  if (run.phase !== 'build' || a === undefined || b === undefined || from === 0 || to === 0 || from === to) return false;
-  return a.card !== null && a.unlocked && b.unlocked && b.card === null && buildable(b) && run.gold >= moveCost(run);
+  const k = dropKind(run, from, to);
+  return k === 'move' || k === 'swap';
 }
-/** 把一座建筑搬到一块空地上（每年头一次免费） */
+/** 把一座建筑搬到空地上，或者和另一座互换位置：等级、攒着的半级、朝向都跟着走 */
 export function move(run: Run, from: number, to: number): boolean {
   if (!canMove(run, from, to)) return false;
-  const a = run.board.hexes[from]!, b = run.board.hexes[to]!;
-  run.gold -= moveCost(run);
-  run.moved = true;
-  b.card = a.card; b.level = a.level; b.rot = a.rot; b.half = a.half === true;
-  clearHex(a);
+  swapHexes(run.board.hexes[from]!, run.board.hexes[to]!);
   return true;
 }
 /** 两座同名、同级、没满级的建筑能并成一座 */
@@ -236,6 +256,43 @@ export function merge(run: Run, from: number, to: number): boolean {
   b.half = false;
   clearHex(a);
   return true;
+}
+/** 把 from 上的建筑拖到 to 上会怎样：并成一座、搬到空地上、和那一座互换；null = 不行（王城、没开的地、不能建的地） */
+export type DropKind = 'merge' | 'move' | 'swap';
+export function dropKind(run: Run, from: number, to: number): DropKind | null {
+  if (canMerge(run, from, to)) return 'merge';
+  const a = run.board.hexes[from], b = run.board.hexes[to];
+  if (run.phase !== 'build' || a === undefined || b === undefined || from === 0 || to === 0 || from === to) return null;
+  if (!a.unlocked || !b.unlocked || a.card === null) return null;
+  if (b.card === null) return buildable(b) ? 'move' : null;
+  return 'swap';
+}
+/**
+ * 拖完松手：并、搬、换，哪样成立做哪样。aim = 挪了地方的有朝向的建筑顺手对到战力最高的方向
+ * （和放牌时"先给最好的朝向"一个规矩；原来的朝向一样好就不动）。
+ */
+export function drop(run: Run, from: number, to: number, aim = true): DropKind | null {
+  const k = dropKind(run, from, to);
+  if (k === null) return null;
+  if (k === 'merge') { merge(run, from, to); return k; }
+  move(run, from, to);
+  if (aim) {
+    const tier = playerTier(run);
+    aimHex(run.board, run.empire, tier, to);
+    if (k === 'swap') aimHex(run.board, run.empire, tier, from);
+  }
+  return k;
+}
+/** 试拖一下：松手之后这座岛是什么样（不改 run） */
+export function previewDrop(run: Run, from: number, to: number, aim = true): Eval | null {
+  if (dropKind(run, from, to) === null) return null;
+  const board = run.board, gold = run.gold;
+  run.board = cloneBoard(board);
+  drop(run, from, to, aim);
+  const ev = evaluate(run.board, run.empire, playerTier(run));
+  run.board = board;
+  run.gold = gold;
+  return ev;
 }
 /** 拆得了吗：自己岛上除了王城的任何一座建筑 */
 export function canDemolish(run: Run, hex: number): boolean {
@@ -339,18 +396,18 @@ export function endBattle(run: Run, b: Battle): Report {
   // 过一年
   run.year++;
   run.redraws = 0;
-  run.moved = false;
   const r = rngOf(run);
   const d = DIFFICULTY[run.diff]!;
   const pace = d.pace[Math.min(d.pace.length, run.year) - 1]!;
   // 打输的这一年对手原地庆功、不长：输一场换来一年的喘息
   if (won) for (const x of run.rivals) if (x.walls > 0) growRival(x, d, d.perYear * pace + (x === rv ? TUNE.rivalRally : 0), r, yearsLeft(run));
-  for (let i = 0; i < TUNE.drawPerYear && run.hand.length < TUNE.handCap; i++) run.hand.push({ type: drawCard(r, run.empire), loot: false });
+  for (let i = 0; i < TUNE.drawPerYear && run.hand.length < TUNE.handCap; i++) run.hand.push(drawOwn(run, r));
   if (won) {
-    // 三选一：败者的一张专属牌 + 两张普通牌
+    // 三选一：败者的一张专属牌（中后期带二级、三级：拿来就顶得上旧建筑）+ 两张普通牌
     const ex = EMPIRE_CARDS[rv.empire];
     const a = drawCard(r, run.empire), c = drawCard(r, run.empire);
-    run.loot = [{ type: ex[rngInt(r, ex.length)]!, loot: true }, { type: a, loot: false }, { type: c === a ? 'barracks' : c, loot: false }];
+    const lv = lootLevel(run.year);
+    run.loot = [{ type: ex[rngInt(r, ex.length)]!, loot: true, ...(lv > 1 ? { level: lv } : {}) }, { type: a, loot: false }, { type: c === a ? 'barracks' : c, loot: false }];
     run.phase = 'loot';
   } else run.phase = 'build';
   keep(run, r);

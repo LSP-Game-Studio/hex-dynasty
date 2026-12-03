@@ -47,6 +47,8 @@ export function parseMeta(text: string | null): Meta | null {
     if (m.run !== null && (m.run.v !== 2 || m.run.phase !== 'build' || !Array.isArray(m.run.board?.hexes))) m.run = null;
     // 加"半级"之前存下的局：没有这一项的当作没攒
     if (m.run !== null) for (const b of [m.run.board, ...m.run.rivals.map((x) => x.board)]) for (const h of b.hexes) h.half = h.half === true;
+    // M3 之前存下的局接着玩（规则按新的算）：移位不再计次，那一项丢掉
+    if (m.run !== null) delete (m.run as { moved?: boolean }).moved;
     return m;
   } catch {
     return null;

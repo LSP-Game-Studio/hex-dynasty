@@ -1,5 +1,6 @@
 // 五套招牌连锁：摆好的阵型。测试和自检用它们确认"脉冲怎么走、词条给了谁、召出了什么"和说明书上写的一样。
 // 格子编号：0 王城；1–6 内圈；7–18 外圈（见 board.ts）。这些岛全开、默认全是沃土，要紧的地形单独指定。
+// 王城的王令（缺省朝东：3、11 两格）都对着空地——这里看的是每一套自己的连锁。
 import type { CardType, Empire, Terrain } from './content';
 import { HEX_COUNT } from './board';
 import type { Board } from './board';
@@ -42,7 +43,7 @@ export const PRESETS: readonly Preset[] = [
     key: 'prism', name: '方尖碑三折天雷', empire: 'egypt',
     tip: '农庄点方尖碑，一折为三，三座雷神殿同时存雷；开战第 1 秒一齐劈下，历法石 5 秒后再催一道。',
     // 方尖碑在 3 朝东：三道光打到 10、11、12 上的雷神殿；农庄（三级，发两次）在 2；历法石在 4
-    board: make([[2, 'farm', 3], [3, 'obelisk', 1, 0], [10, 'thunder'], [11, 'thunder'], [12, 'thunder'], [4, 'calendar'], [6, 'barracks']]),
+    board: make([[0, 'capital', 1, 2], [2, 'farm', 3], [3, 'obelisk', 1, 0], [10, 'thunder'], [11, 'thunder'], [12, 'thunder'], [4, 'calendar'], [6, 'barracks']]),
   },
   {
     key: 'twins', name: '隔空献祭 · 双羽蛇降临', empire: 'greece',
@@ -54,7 +55,7 @@ export const PRESETS: readonly Preset[] = [
     key: 'colossus', name: '十二金人雷电方阵', empire: 'qin',
     tip: '铸坊和雷神殿夹着金人工坊和重盾方阵：重盾挡住回刺，披甲带电的青铜巨像一戟扫出连锁闪电。',
     // 金人在 2、重盾在 10；两格共同的邻格是 9 和 3：铸坊（铜矿）在 9，雷神殿在 3；农庄在 1 点金人
-    board: make([[2, 'colossus'], [10, 'hoplite'], [9, 'bronze'], [3, 'thunder'], [1, 'farm']], { 9: 'ore', 2: 'ore' }),
+    board: make([[0, 'capital', 1, 1], [2, 'colossus'], [10, 'hoplite'], [9, 'bronze'], [3, 'thunder'], [1, 'farm']], { 9: 'ore', 2: 'ore' }),
   },
 ];
 

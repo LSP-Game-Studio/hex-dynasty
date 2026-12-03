@@ -11,7 +11,7 @@
 import { bar, box, col, image, row, text } from '@dream/ui';
 import type { Cell, Layout, Look, Rgba, UiNode } from '@dream/ui';
 import {
-  CARD, DIFFICULTY, EMPIRE, EMPIRES, MAX_LEVEL, ROLE_NAME, TERRAIN, TIER_NAME, TRAIT, TRAITS, TUNE, WINS_NEEDED, arcOf, canDemolish, demolishRefund, expandCost, moveCost, playerTier, redrawCost, redrawPrice, rivalTier, traitCount, upgradeCost,
+  CARD, DIFFICULTY, EMPIRE, EMPIRES, MAX_LEVEL, ROLE_NAME, TERRAIN, TIER_NAME, TRAIT, TRAITS, TUNE, WINS_NEEDED, arcOf, canDemolish, demolishRefund, expandCost, playerTier, redrawCost, redrawPrice, rivalTier, traitCount, upgradeCost,
 } from '@hex/kernel';
 import type { Battle, CardType, Empire, Eval, Meta, Report, Run, Trait, UnitKind } from '@hex/kernel';
 import { C, CARD_ICON, EMP_ICON, EMP_UI, ROLE_UI, TERRAIN_UI, TRAIT_GLYPH, TRAIT_UI, font, num } from './theme';
@@ -42,6 +42,8 @@ export interface Preview {
   oriented: boolean;
   /** 放下去之后有建筑新吃到的词条 */
   traits: Trait[];
+  /** 不是试放手里的牌，是拖着岛上的一座建筑：松手会并、搬过去、还是互换 */
+  drop: 'merge' | 'move' | 'swap' | null;
 }
 /** 岛上一座建筑头顶的那排小牌子 */
 export interface Chip {
@@ -79,6 +81,8 @@ export interface HudHost {
   demolishArmed: number;
   scouting: boolean;
   preview: Preview | null;
+  /** 连锁演完了，兵正从兵营里出来往阵位上跑 */
+  mustering: boolean;
   chips: Chip[];
   /** 仪式演到哪了：一共几次、已经点亮几次 */
   ritual: { total: number; shown: number; waves: number } | null;
@@ -282,8 +286,10 @@ function hexPanel(h: HudHost, run: Run, ev: Eval): UiNode | null {
     if (hex.half === true) lines.push('攒了半级：再叠一张同名牌升到三级');
     if (st != null) {
       if (acts > 0) lines.push(`开战前被点亮 ⚡${acts} 次${acts >= 4 ? '（满了）' : ''}`);
+      if (d === 'capital') lines.push(`开战前射 ${playerTier(run)} 道王令，点亮沿途的建筑（神格每高一阶多一道）`);
       const s = st.squad >= 0 ? ev.squads[st.squad]! : null;
       if (s !== null && s.count > 0) lines.push(`出 ${s.count} ${s.count === 1 && (s.kind === 'sphinx' || s.kind === 'colossus' || s.kind === 'hydra') ? '尊' : '个'}${UNIT_NAME[s.kind]}${s.armor > 0.01 ? `，减伤 ${Math.round(s.armor * 100)}%` : ''}${s.shield > 0.01 ? `，带 ${Math.round(s.shield * 100)}% 血的盾` : ''}`);
+      if (s !== null && s.count > 0 && s.surge) lines.push(`过载（被点到 ${TUNE.surgeActs} 次以上）：这队兵的血量、伤害 +${Math.round((TUNE.surge - 1) * 100)}%`);
       if (d === 'tomb' && (s === null || s.count === 0)) lines.push('还没被点到：没有胡狼守卫');
       if (st.taken > 0) lines.push(`被旁边的血祭坛抽走了 ${st.taken} 个兵`);
       if (st.tower >= 0) {
@@ -313,9 +319,14 @@ function hexPanel(h: HudHost, run: Run, ev: Eval): UiNode | null {
       ]));
       // 拆除：头一次点只是问一句（按钮变红），再点一次才真拆
       if (canDemolish(run, i)) kids.push(button('btn-demolish', armed ? `确定拆？再点一次（退 ${back} 金币）` : `拆除：退 ${back} 金币 · Del`, () => h.act('demolish', i), { kind: armed ? 'danger' : 'plain', h: 30, size: 12.5 }));
-      const mc = moveCost(run);
-      kids.push(T(armed ? `每张叠进去的牌退 ${TUNE.demolishGold} 金币，这一格空出来。Esc 取消。` : `拖到同名同级的建筑上：并成高一级的。拖到空地上：移位（${mc === 0 ? '今年头一次免费' : `${mc} 金币`}）。`, 12, armed ? C.orange : C.inkDim));
-    } else if (d !== 'capital') kids.push(T('点一下选中它：升级、转向、拆除。按住拖：合并、移位。', 12, C.inkDim));
+      kids.push(T(armed ? `每张叠进去的牌退 ${TUNE.demolishGold} 金币，这一格空出来。Esc 取消。` : '按住拖：拖到同名同级的建筑上并成高一级的，拖到空地上搬过去，拖到别的建筑上互换。不花钱，随便试。', 12, armed ? C.orange : C.inkDim));
+    } else if (picked) {
+      // 王城：只有王令的方向能动
+      kids.push(gap(2));
+      kids.push(button('btn-rotate', '转王令', () => h.act('rotate', i), { sub: 'R' }));
+      kids.push(T('王令朝哪边射：点一下转一格，不花钱。王城不能搬、不能拆。', 12, C.inkDim));
+    } else if (d !== 'capital') kids.push(T('点一下选中它：升级、转向、拆除。按住拖：合并、搬走、互换（不花钱）。', 12, C.inkDim));
+    else kids.push(T('点一下选中它：转王令的方向。', 12, C.inkDim));
   }
   return panel({ id: 'hexpanel', layout: { width: 270, inset: { left: 16, top: 312 }, gap: 6 } }, kids);
 }
@@ -331,7 +342,7 @@ function handBar(h: HudHost, run: Run): UiNode {
         row({ layout: { gap: 7, align: 'center' } }, [art(h, c.type, 38), T(def.name, 14, C.ink, 800, { maxLines: 2, layout: { grow: 1, shrink: 1 } })]),
         row({ layout: { gap: 3 } }, cardTags(c.type, 10)),
         T(def.desc, 11, C.inkSoft, 400, { maxLines: 5, layout: { grow: 1 } }),
-        row({ layout: { justify: 'between' } }, [c.loot ? T('缴获', 10.5, C.brass, 700) : box({}), T(`${i + 1}`, 11, C.inkDim, 700)]),
+        row({ layout: { justify: 'between' } }, [c.loot ? T((c.level ?? 1) > 1 ? `别国 ${stars(c.level ?? 1, false)}` : '别国', 10.5, C.brass, 700, { id: `card-loot-${i}` }) : box({}), T(`${i + 1}`, 11, C.inkDim, 700)]),
       ],
     );
   });
@@ -348,10 +359,11 @@ function handBar(h: HudHost, run: Run): UiNode {
 
 function previewTip(p: Preview): UiNode {
   const line = (k: string, v: number, color: Rgba, unit = ''): UiNode[] => (Math.round(v) === 0 ? [] : [row({ layout: { justify: 'between', gap: 14 } }, [T(k, 12.5, C.inkSoft, 400, { wrap: false }), T(signed(v, unit), 13, v >= 0 ? color : C.red, 700, { wrap: false })])]);
-  const kids: UiNode[] = [T(p.half ? '叠上去：攒半级' : p.upgrade ? '叠上去升一级' : '放在这里', 12.5, C.ink, 700), ...(p.half ? [T('眼下不变强；再叠一张同名牌升到三级', 11.5, C.inkSoft)] : []), ...line('战力', p.dPower, C.green), ...line('人数', p.dUnits, C.ink), ...line('金币 / 年', p.dGold, C.brass), ...line('神谕 / 年', p.dOracle, C.cyan)];
+  const kids: UiNode[] = [T(p.drop === 'merge' ? '松手：并成高一级的' : p.drop === 'swap' ? '松手：互换位置' : p.drop === 'move' ? '松手：搬到这里' : p.half ? '叠上去：攒半级' : p.upgrade ? '叠上去升一级' : '放在这里', 12.5, C.ink, 700), ...(p.half ? [T('眼下不变强；再叠一张同名牌升到三级', 11.5, C.inkSoft)] : []), ...line('战力', p.dPower, C.green), ...line('人数', p.dUnits, C.ink), ...line('金币 / 年', p.dGold, C.brass), ...line('神谕 / 年', p.dOracle, C.cyan)];
   if (p.dActs !== 0) kids.push(T(`⚡ 连锁 ${signed(p.dActs)} 次`, 13, p.dActs > 0 ? C.green : C.red, 800, { id: 'preview-acts' }));
   if (p.traits.length > 0) kids.push(row({ layout: { gap: 4, align: 'center' } }, [T('新词条', 12, C.inkSoft), ...p.traits.map((t) => tag(TRAIT_GLYPH[t], TRAIT_UI[t], 11))]));
   if (p.oriented) kids.push(T('R 转向（先给了最好的）', 11.5, C.inkDim));
+  if (p.drop !== null && kids.length === 1) kids.push(T('和现在一样强', 11.5, C.inkSoft, 400, { id: 'preview-same' }));
   return col({ id: 'preview', key: 'preview', layout: { width: 172, inset: { left: Math.round(p.x + 40), top: Math.round(p.y - 70) }, padding: 9, gap: 3 }, look: { fill: [0.07, 0.06, 0.04, 0.94], radius: 9, border: { width: 1.5, color: p.dActs > 0 ? C.green : C.edgeBright } } }, kids);
 }
 
@@ -387,7 +399,7 @@ function ritualHud(h: HudHost): UiNode[] {
   for (const c of h.chips) if (c.acts > 0) kids.push(chipRow(c));
   kids.push(col({ key: 'ritual', layout: { inset: { left: 0, right: 0, top: 26 }, align: 'center' } }, [
     panel({ id: 'ritual', layout: { padding: [10, 26], gap: 2, align: 'center' } }, [
-      T('战前连锁', 14, C.inkSoft, 700),
+      T(h.mustering ? '出营列阵' : '战前连锁', 14, h.mustering ? C.brass : C.inkSoft, 700, { id: 'ritual-title' }),
       T(r === null || r.total === 0 ? '岛上还没有连锁' : `⚡ × ${r.shown}`, 34, r !== null && r.total > 0 ? C.brass : C.inkSoft, 800, { id: 'ritual-count', wrap: false }),
     ]),
   ]));
@@ -453,7 +465,7 @@ function lootPanel(h: HudHost, run: Run): UiNode {
       [
         row({ layout: { gap: 8, align: 'center' } }, [art(h, c.type, 56), col({ layout: { gap: 3 } }, [T(def.name, 16, C.ink, 800, { wrap: false }), row({ layout: { gap: 4 } }, cardTags(c.type, 11))])]),
         T(def.desc, 12.5, C.inkSoft, 400, { layout: { height: 92 } }),
-        row({ layout: { justify: 'between' } }, [c.loot ? T('缴获', 11, C.brass, 700) : box({}), T(`${i + 1}`, 11, C.inkDim, 700)]),
+        row({ layout: { justify: 'between' } }, [c.loot ? T((c.level ?? 1) > 1 ? `缴获 ${stars(c.level ?? 1, false)} · 放下就是 ${c.level} 级` : '缴获', 11, C.brass, 700, { id: `loot-level-${i}` }) : box({}), T(`${i + 1}`, 11, C.inkDim, 700)]),
       ],
     );
   });
@@ -484,16 +496,16 @@ function helpPanel(h: HudHost): UiNode {
   return shade('help', panel({ id: 'help', layout: { width: 860, gap: 8, padding: 22 } }, [
     T('怎么玩', 22, C.brass, 800),
     line('一年', '摆牌 → 选一个对手 → 开战。点下开战，岛上的建筑先一波一波点亮（战前连锁），然后军队才出发。打完两边都长一年。'),
-    line('起点', '农庄向周围六格各发一道脉冲；金字塔朝正前方射一道光；血祭坛向周围发一道血色脉冲。', ROLE_UI.starter),
-    line('传导', '方尖碑把收到的光朝前方三个方向折出去；两座烽火台在一条直线上连成长城，墙上一座被点到整排都亮；星环塔传给隔两格的那一座。', ROLE_UI.conduit),
-    line('军阵', '校场、兵营、箭楼、巨像工坊这些每被点一次就更强一截（多出兵、多一层甲、多一道雷……）。一座建筑一次最多被点 4 次。', ROLE_UI.finisher),
+    line('起点', '农庄向周围六格各发一道脉冲；金字塔朝正前方射一道光；血祭坛向周围发一道血色脉冲；王城朝一个方向射一道王令（选中王城按 R 转，神格每高一阶多一道）。', ROLE_UI.starter),
+    line('传导', '方尖碑把收到的光朝前方三个方向折出去；两座烽火台在一条直线上连成长城，墙上一座被点到整排都亮；星环塔传给隔两格的那一座；祭坛让脉冲沿原方向穿过去，点亮身后的第一座建筑。王城不挡光，长城可以拿它当一头。', ROLE_UI.conduit),
+    line('军阵', `校场、兵营、箭楼、巨像工坊这些每被点一次就更强一截（多出兵、多一层甲、多一道雷……）。一座建筑一次最多被点 4 次；被点到 ${TUNE.surgeActs} 次以上的出兵建筑“过载”，兵的血量、伤害再加两成。`, ROLE_UI.finisher),
     line('异变', '铸坊、金字塔、陵墓、火山炉、雷神殿给邻格的兵加词条：重甲、日炎、绷带复生、锯刃血爆、连锁闪电。别国的牌放到你的岛上照样生效。', ROLE_UI.mutator),
     line('看哪里', '选一张牌指着一格：建筑头顶的 ⚡×N 就是放下去之后各自被点几次，绿的是变多了的；头顶冒 ⬆ 的是能叠上去升级的同名建筑。'),
     line('金币', `换牌（不限次数：头一次 ${redrawPrice(0)}，之后每次 ×${TUNE.redrawGrow}，过年归零）、扩地、把建筑升一级。岛摆满了：选中一座建筑拆掉它（每张叠进去的牌退 ${TUNE.demolishGold} 金币），腾出格子放别的。`),
     line('升级', '每座最高三级，三级一共要四张牌：叠一张同名牌到二级；二级上再叠一张先攒半级（★★◐），第二张才到三级。两座同名同级的拖到一起也升一级。这些都不花钱。'),
     line('神谕', `祭坛和王城每年出神谕。攒到 ${TUNE.tierAt[0]} 全国飞升到「${TIER_NAME[1]}」，攒到 ${TUNE.tierAt[1]} 到「${TIER_NAME[2]}」：所有的兵和支援都上一个台阶。`),
     line('输赢', `每个对手 ${TUNE.walls} 道墙，赢一场拆一道；十二场全胜就统一。输一场丢一颗心（共 ${TUNE.hearts} 颗），但那一年对手不长。`),
-    line('操作', '1–6 选牌，点格子放下（有朝向的牌放之前按 R 转）；点建筑选中：U 升级、R 转向、Del 拆除（点两次）；按住建筑拖：合并 / 移位；X 换牌；空格开战、放神迹；F 倍速；右键 / Esc 取消；M 静音。'),
+    line('操作', '1–6 选牌，点格子放下（有朝向的牌放之前按 R 转）；点建筑选中：U 升级、R 转向、Del 拆除（点两次）；按住建筑拖：合并 / 搬到空地 / 和别的建筑互换（不花钱，拖着的时候就看得到结果）；X 换牌；空格开战、放神迹；F 倍速；右键 / Esc 取消；M 静音。'),
     row({ layout: { justify: 'end' } }, [button('btn-close', '明白了', () => h.act('help'), { kind: 'primary', w: 130, sub: 'Esc' })]),
   ]));
 }

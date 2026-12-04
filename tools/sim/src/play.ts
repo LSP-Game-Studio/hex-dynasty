@@ -42,6 +42,9 @@ export interface Summary {
   tier3Share: number;
   /** 战力比（己方 / 对手）落在各档里的仗的胜率：<0.7、0.7–0.9、0.9–1.1、1.1–1.4、>1.4 */
   byRatio: number[];
+  /** 各档里有几场仗、赢了几场（几种打法合起来算胜率用） */
+  ratioN: number[];
+  ratioWon: number[];
   ratio: number[];
   /** 岛摆满（四段都开、没有空地）的那一年的中位（到结束都没满的算"没满"= Infinity）；摆满过的局占多少 */
   fullYear: number;
@@ -115,6 +118,8 @@ export function summarize(logs: RunLog[]): Summary {
       const f = fights.filter((x) => ratioOf(x) >= lo && ratioOf(x) < hi);
       return f.length < 5 ? NaN : f.filter((x) => x.won).length / f.length;
     }),
+    ratioN: bands.map(([lo, hi]) => fights.filter((x) => ratioOf(x) >= lo && ratioOf(x) < hi).length),
+    ratioWon: bands.map(([lo, hi]) => fights.filter((x) => ratioOf(x) >= lo && ratioOf(x) < hi && x.won).length),
     ratio: [1, 3, 6, 9, 12].map((y) => mean(fights.filter((f) => f.year === y).map(ratioOf))),
     fullYear: median(logs.map((l) => l.fights.find((f) => f.full)?.year ?? Infinity)),
     fullShare: logs.filter((l) => l.fights.some((f) => f.full)).length / logs.length,

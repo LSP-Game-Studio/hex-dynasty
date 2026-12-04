@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   axisDir, ALL_CARDS, CARD, DIFFICULTY, EMPIRES, HEX_COUNT, MAX_ACTS, PRESETS, TUNE, beginBattle, bestSwap, canDemolish, canMerge, canMove, canPlace, cardsIn, cloneBoard, createBattle, createMeta, createRng, createRun, deckWeights, decreeDirs, demolish, demolishRefund, drop, dropKind,
-  endBattle, evalPlayer, evaluate, expand, findWalls, generateBoard, growRival, linkTarget, lootLevel, lootPool, merge, mergeRefund, move, parseMeta, place, playerTier, preset, previewDrop, previewPlace, recordRun, redraw, redrawCost, redrawPrice, rngInt, rotate, runBattle,
-  runCascade, sell, serializeMeta, stepBattle, takeLoot, tierOf, upgrade, upgradeCost, validHexes,
+  endBattle, evalPlayer, evaluate, expand, findWalls, generateBoard, growRival, isOpening, linkTarget, lootLevel, lootPool, merge, mergeRefund, move, parseMeta, place, playerTier, preset, rankOf, previewDrop, previewPlace, recordRun, redraw, redrawCost, redrawPrice, rngInt, rotate, runBattle,
+  runCascade, sell, serializeMeta, stackOnlyHalf, stepBattle, takeLoot, tierMul, tierOf, upgrade, upgradeCost, validHexes,
 } from './index';
 import type { Board, CardType, Squad } from './index';
 
@@ -503,6 +503,12 @@ describe('一局的规则', () => {
     expect(run.board.hexes[a]).toMatchObject({ level: 3, half: false });
     // 拆掉按张数退
     expect(demolishRefund(run, a)).toBe(4 * TUNE.demolishGold);
+    // "只攒半级"（预览上说"眼下不变强"）只有一种情况：二级、没攒着半级的建筑上叠一张一级牌
+    const at = (level: number, half: boolean) => ({ ...run.board.hexes[a]!, level, half });
+    expect([stackOnlyHalf(at(2, false), 1), stackOnlyHalf(at(2, false), 2), stackOnlyHalf(at(2, true), 1)]).toEqual([true, false, false]);
+    // 一级建筑上叠二级的牌也是三张，但它当场升到二级（再攒半级）：不算"只攒半级"
+    expect(stackOnlyHalf(at(1, false), 2)).toBe(false);
+    expect(stackOnlyHalf(at(1, false), 1)).toBe(false);
   });
   it('在场入池：缴获的别国牌摆在岛上、没到三级，就进抽牌和换牌的牌堆；到了三级或者拆掉就退出', () => {
     const run = createRun(8, 'greece');
@@ -557,6 +563,56 @@ describe('一局的规则', () => {
     expect(run.loot![1]!.level).toBe(undefined);
     takeLoot(run, 0);
     expect(run.hand.at(-1)).toMatchObject({ loot: true, level: 2 });
+  });
+  it('神恩连着涨：兵的强度在两阶之间按神谕线性地长，飞升那一下只多一道王令', () => {
+    expect([0, 13, 26, 52, 78, 200].map(rankOf)).toEqual([1, 1.5, 2, 2.5, 3, 3]);
+    expect(tierMul(TUNE.tierStat, 1)).toBe(1);
+    expect(tierMul(TUNE.tierStat, 1.5)).toBeCloseTo((1 + TUNE.tierStat[1]) / 2, 9);
+    expect(tierMul(TUNE.tierStat, 2)).toBe(TUNE.tierStat[1]);
+    expect(tierMul(TUNE.tierStat, 3)).toBe(TUNE.tierStat[2]);
+    expect(tierMul(TUNE.tierStat, 9)).toBe(TUNE.tierStat[2]);
+    const run = createRun(12, 'qin');
+    // 每多一点神谕战力都涨一点；跨过 26 的那一点没有跳一截（王令对着空地的时候）
+    run.board.hexes[0]!.rot = (run.board.hexes[0]!.rot + 3) % 6;
+    const at = (oracle: number): number => { run.oracle = oracle; return evalPlayer(run).power; };
+    const steps = [0, 5, 10, 15, 20, 25, 26, 27, 30, 50, 78].map(at);
+    for (let i = 1; i < steps.length; i++) expect(steps[i]!).toBeGreaterThan(steps[i - 1]!);
+    expect(at(26) / at(25)).toBeLessThan(1.03);
+    expect(at(78) / at(0)).toBeCloseTo(1.98, 2);
+    expect(at(500)).toBe(at(78));
+    // 开战时两边的兵按各自的神恩乘上去；画面上认的"第几阶"是整数
+    run.oracle = 13;
+    const b = beginBattle(run, false, true)!;
+    expect(b.sides[0].tier).toBe(1);
+    expect(b.sides[0].stat).toBeCloseTo((1 + TUNE.tierStat[1]) / 2, 9);
+    expect(playerTier(run)).toBe(1);
+  });
+  it('开局三选一：头一张总是祭坛，另两张是不重样的随机牌；挑完才进建造', () => {
+    for (const e of EMPIRES) for (let seed = 1; seed <= 30; seed++) {
+      const run = createRun(seed, e, 0, true);
+      expect(run.phase).toBe('loot');
+      expect(isOpening(run)).toBe(true);
+      expect(run.hand.map((c) => c.type)).toEqual(['farm', ...createRun(seed, e).hand.slice(1, 3).map((c) => c.type)]);
+      const offer = run.loot!.map((c) => c.type);
+      expect(offer[0]).toBe('altar');
+      expect(new Set(offer).size).toBe(3);
+      // 没挑之前不能建、不能开战
+      expect(canPlace(run, 0, 1)).toBe(false);
+      expect(beginBattle(run)).toBe(null);
+      expect(createRun(seed, e, 0, true)).toEqual(run);
+      expect(takeLoot(run, 0)).toBe(true);
+      expect(run.phase).toBe('build');
+      expect(isOpening(run)).toBe(false);
+      expect(run.hand.map((c) => c.type)).toContain('altar');
+      expect(run.hand.length).toBe(4);
+    }
+    // 对手开局也各有一座祭坛
+    for (const rv of createRun(4, 'qin', 0, true).rivals) expect(rv.board.hexes.some((h) => h.card === 'altar')).toBe(true);
+    // 都不要：折成金币，手里三张
+    const run = createRun(3, 'egypt', 0, true);
+    const g = run.gold;
+    expect(takeLoot(run, -1)).toBe(true);
+    expect([run.gold, run.hand.length, run.phase]).toEqual([g + TUNE.lootCash, 3, 'build']);
   });
   it('拆除：除了王城都能拆，那一格空出来、能再放牌；每张叠进去的牌退一份钱', () => {
     const run = createRun(5, 'egypt');
@@ -635,9 +691,9 @@ describe('一局的规则', () => {
     expect(s).not.toBe(null);
     expect(s!.gain).toBeGreaterThan(0);
     expect(evaluate(full, 'qin', 3).power).toBe(before);
-    // 满岛都是三级兵营的时候，一张一级祭坛换不进去
+    // 满岛都是三级兵营、只看战力的时候，一张不出兵的商栈换不进去
     for (let i = 1; i < HEX_COUNT; i++) put(full, i, 'barracks', 3);
-    expect(bestSwap(full, 'qin', 3, 'altar', { power: 1, oracle: 0, gold: 0 }, 5)).toBe(null);
+    expect(bestSwap(full, 'qin', 3, 'market', { power: 1, oracle: 0, gold: 0 }, 5)).toBe(null);
   });
   it('神谕攒够了飞升；打一年：对手也长、发牌、赢了有战利品（头一张是败者的专属牌）', () => {
     expect([tierOf(0), tierOf(TUNE.tierAt[0]), tierOf(TUNE.tierAt[1])]).toEqual([1, 2, 3]);

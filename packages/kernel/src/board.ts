@@ -136,6 +136,11 @@ export function setCards(h: Hex, n: number): void {
   h.half = n === 3;
 }
 
+/** 把一张 level 级的同名牌叠到这座建筑上，是不是只攒半级（等级不变、眼下不变强）：只有"二级、没攒着半级"的建筑上叠一张一级牌是这样 */
+export function stackOnlyHalf(h: Hex, level = 1): boolean {
+  return h.card !== null && h.level === 2 && !h.half && cardsOf(level) === 1;
+}
+
 export function cloneBoard(b: Board): Board {
   return { hexes: b.hexes.map((h) => ({ ...h })) };
 }

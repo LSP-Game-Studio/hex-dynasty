@@ -11,7 +11,7 @@
 import { bar, box, col, image, row, text } from '@dream/ui';
 import type { Cell, Layout, Look, Rgba, UiNode } from '@dream/ui';
 import {
-  CARD, DIFFICULTY, EMPIRE, EMPIRES, MAX_LEVEL, ROLE_NAME, TERRAIN, TIER_NAME, TRAIT, TRAITS, TUNE, WINS_NEEDED, arcOf, canDemolish, demolishRefund, expandCost, playerTier, redrawCost, redrawPrice, rivalTier, traitCount, upgradeCost,
+  CARD, DIFFICULTY, EMPIRE, EMPIRES, MAX_LEVEL, ROLE_NAME, TERRAIN, TIER_NAME, TRAIT, TRAITS, TUNE, WINS_NEEDED, arcOf, canDemolish, demolishRefund, expandCost, isOpening, playerTier, rankOf, redrawCost, redrawPrice, rivalTier, tierMul, traitCount, upgradeCost,
 } from '@hex/kernel';
 import type { Battle, CardType, Empire, Eval, Meta, Report, Run, Trait, UnitKind } from '@hex/kernel';
 import { C, CARD_ICON, EMP_ICON, EMP_UI, ROLE_UI, TERRAIN_UI, TRAIT_GLYPH, TRAIT_UI, font, num } from './theme';
@@ -219,12 +219,20 @@ function ledger(h: HudHost, run: Run, ev: Eval): UiNode {
     gap(2),
     kv('金币', `${num(run.gold)}　${signed(ev.gold)}/年`, C.brass, 'gold'),
     kv('神谕', next === null ? `${num(run.oracle)}　已到${TIER_NAME[2]}` : `${num(run.oracle)} / ${next}　${signed(ev.oracle)}/年`, C.cyan, 'oracle'),
+    kv('神恩', `全军血量、伤害 +${Math.round((tierMul(TUNE.tierStat, rankOf(run.oracle)) - 1) * 100)}%`, C.cyan, 'grace'),
     kv('军队', `${num(ev.units)} 人 · 战力 ${num(ev.power)}`, C.ink, 'army'),
     kv('战前连锁', total > 0 ? `点亮 ${lit} 座 · ⚡${total}` : '还没有', total > 0 ? C.green : C.inkSoft, 'chain'),
     gap(2),
     row({ layout: { gap: 6 } }, [button('btn-help', '怎么玩', () => h.act('help'), { h: 34, size: 13, grow: 1 }), button('btn-quit', '回标题', () => h.act('quit'), { h: 34, size: 13, grow: 1 })]),
   ]);
 }
+
+/**
+ * 己方战力 ÷ 对手战力到多少算"稳 / 占优 / 五五开"。线是照真仗回归出来的胜率定的（tools/sim/src/fit.ts）：
+ * 战力一样的时候己方赢七成上下（先手放神迹、挑着打的那一方占便宜），真正五五开是在 0.93 倍附近；差一成，胜率就从七成到九成。
+ * 稳 ≈ 95% 以上，占优 ≈ 七成到九成五，五五开 ≈ 三成到七成，再往下是悬。
+ */
+const ODDS = { sure: 1.15, ahead: 1.0, even: 0.88 };
 
 function rivalPanel(h: HudHost, run: Run, ev: Eval): UiNode {
   const rows = run.rivals.map((rv, i) => {
@@ -233,7 +241,7 @@ function rivalPanel(h: HudHost, run: Run, ev: Eval): UiNode {
     const on = i === run.target && !dead;
     const p = (re?.power ?? 0) * DIFFICULTY[run.diff]!.stat;
     const ratio = p > 0 ? ev.power / p : 9;
-    const odds: [string, Rgba] = dead ? ['已征服', C.inkDim] : ratio >= 1.4 ? ['稳', C.green] : ratio >= 1.1 ? ['占优', C.green] : ratio >= 0.9 ? ['五五开', C.orange] : ['悬', C.red];
+    const odds: [string, Rgba] = dead ? ['已征服', C.inkDim] : ratio >= ODDS.sure ? ['稳', C.green] : ratio >= ODDS.ahead ? ['占优', C.green] : ratio >= ODDS.even ? ['五五开', C.orange] : ['悬', C.red];
     return col(
       { id: `rival-${i}`, key: `rival-${i}`, layout: { padding: [8, 10], gap: 4 }, look: { fill: on ? C.panelLight : [0, 0, 0, 0.18], radius: 9, border: { width: on ? 2 : 1, color: on ? EMP_UI[rv.empire] : C.edge }, opacity: dead ? 0.55 : 1 }, ...(dead ? {} : { states: { hover: { fill: C.panelLight } }, onTap: () => h.act('target', i) }) },
       [
@@ -469,9 +477,10 @@ function lootPanel(h: HudHost, run: Run): UiNode {
       ],
     );
   });
+  const opening = isOpening(run);
   return shade('loot', panel({ id: 'loot', layout: { padding: 22, gap: 12 } }, [
-    T('战利品：三选一', 24, C.brass, 800),
-    T('头一张是败者的专属牌——只有打赢它才拿得到，放到你的岛上照样生效。牌进手里，下一年放。', 13.5, C.inkSoft),
+    T(opening ? '开局：三选一' : '战利品：三选一', 24, C.brass, 800, { id: 'loot-title' }),
+    T(opening ? '手里已经有一张农庄和两张本国的专属牌；第四张从这三张里挑。头一张总是星象祭坛——神谕攒得越多，所有的兵越强。' : '头一张是败者的专属牌——只有打赢它才拿得到，放到你的岛上照样生效。牌进手里，下一年放。', 13.5, C.inkSoft),
     row({ layout: { gap: 12 } }, cards),
     row({ layout: { justify: 'end' } }, [button('btn-cash', `都不要，折成 ${TUNE.lootCash} 金币`, () => h.act('loot', -1), { w: 220 })]),
   ]));
@@ -503,7 +512,7 @@ function helpPanel(h: HudHost): UiNode {
     line('看哪里', '选一张牌指着一格：建筑头顶的 ⚡×N 就是放下去之后各自被点几次，绿的是变多了的；头顶冒 ⬆ 的是能叠上去升级的同名建筑。'),
     line('金币', `换牌（不限次数：头一次 ${redrawPrice(0)}，之后每次 ×${TUNE.redrawGrow}，过年归零）、扩地、把建筑升一级。岛摆满了：选中一座建筑拆掉它（每张叠进去的牌退 ${TUNE.demolishGold} 金币），腾出格子放别的。`),
     line('升级', '每座最高三级，三级一共要四张牌：叠一张同名牌到二级；二级上再叠一张先攒半级（★★◐），第二张才到三级。两座同名同级的拖到一起也升一级。这些都不花钱。'),
-    line('神谕', `祭坛和王城每年出神谕。攒到 ${TUNE.tierAt[0]} 全国飞升到「${TIER_NAME[1]}」，攒到 ${TUNE.tierAt[1]} 到「${TIER_NAME[2]}」：所有的兵和支援都上一个台阶。`),
+    line('神谕', `祭坛和王城每年出神谕。神谕每多一点，所有的兵和支援都强一点（左上角的“神恩”）：攒到 ${TUNE.tierAt[0]} 是 +${Math.round((TUNE.tierStat[1] - 1) * 100)}%、全国飞升到「${TIER_NAME[1]}」，攒到 ${TUNE.tierAt[1]} 是 +${Math.round((TUNE.tierStat[2] - 1) * 100)}%、到「${TIER_NAME[2]}」。飞升那一下王城多射一道王令。`),
     line('输赢', `每个对手 ${TUNE.walls} 道墙，赢一场拆一道；十二场全胜就统一。输一场丢一颗心（共 ${TUNE.hearts} 颗），但那一年对手不长。`),
     line('操作', '1–6 选牌，点格子放下（有朝向的牌放之前按 R 转）；点建筑选中：U 升级、R 转向、Del 拆除（点两次）；按住建筑拖：合并 / 搬到空地 / 和别的建筑互换（不花钱，拖着的时候就看得到结果）；X 换牌；空格开战、放神迹；F 倍速；右键 / Esc 取消；M 静音。'),
     row({ layout: { justify: 'end' } }, [button('btn-close', '明白了', () => h.act('help'), { kind: 'primary', w: 130, sub: 'Esc' })]),

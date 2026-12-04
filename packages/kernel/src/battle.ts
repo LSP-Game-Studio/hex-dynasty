@@ -11,7 +11,7 @@
 // 画面只读这里的 units / shots / events，不往回写。
 import { TUNE } from './content';
 import type { Empire } from './content';
-import { GIANT_KINDS, NO_TRAITS } from './rules';
+import { GIANT_KINDS, NO_TRAITS, tierMul } from './rules';
 import type { Eval, Squad, TowerSpec, TraitSet, Trigger, UnitKind } from './rules';
 import { hexXZ } from './board';
 import { createRng, rngNext } from './rng';
@@ -286,10 +286,11 @@ export function createBattle(player: ArmySpec, rival: ArmySpec, seed: number, o:
   const T = TUNE;
   const r = createRng(seed);
   const side = (a: ArmySpec): SideState => {
-    const stat = a.stat * T.tierStat[Math.max(1, Math.min(3, a.tier)) - 1]!;
+    // tier 可以带小数（离下一阶走了多远）：血量、伤害在两阶之间连着涨；画面和规则里认的"第几阶"取整
+    const stat = a.stat * tierMul(T.tierStat, a.tier);
     return {
       empire: a.empire,
-      tier: a.tier,
+      tier: Math.max(1, Math.min(3, Math.floor(a.tier))),
       stat,
       squads: a.ev.squads,
       merge: [],

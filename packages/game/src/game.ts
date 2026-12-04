@@ -9,9 +9,9 @@ import type { Vec3 } from '@dream/format';
 import { cell, createCanvasMeasure, createUi } from '@dream/ui';
 import type { Rgba, SpriteInfo, Ui, UiProbe } from '@dream/ui';
 import {
-  BATTLE_DT, CARD, DIFFICULTY, EMPIRE, TIER_NAME, TRAITS, TUNE, beginBattle, bestRotFor, bestSpot, buildable, cardsIn, cardsOf, canDemolish, canPlace, castMiracle, cloneBoard, createBattle, createMeta, createRng, createRun, demolish, demolishRefund, drop, dropKind,
+  BATTLE_DT, CARD, DIFFICULTY, EMPIRE, TIER_NAME, TRAITS, TUNE, beginBattle, bestRotFor, bestSpot, buildable, canDemolish, canPlace, castMiracle, cloneBoard, createBattle, createMeta, createRng, createRun, demolish, demolishRefund, drop, dropKind,
   endBattle, evalPlayer,
-  evalRival, expand, growRival, hpShare, mergeRefund, parseMeta, redrawCost, upgradeCost, place, playerTier, preset, previewDrop, previewPlace, recordRun, redraw, rivalTier, rotChoices, rotate, sell, serializeMeta, setTarget, stepBattle, takeLoot,
+  evalRival, expand, growRival, hpShare, isOpening, mergeRefund, parseMeta, redrawCost, upgradeCost, place, playerRank, playerTier, preset, previewDrop, previewPlace, recordRun, redraw, rivalRank, rivalTier, rotChoices, rotate, sell, serializeMeta, setTarget, stackOnlyHalf, stepBattle, takeLoot,
   traitCount, upgrade,
 } from '@hex/kernel';
 import type { Battle, CardType, Cascade, Empire, Eval, Meta, Pulse, Report, Rival, Run, Trait } from '@hex/kernel';
@@ -332,7 +332,7 @@ export class Game implements HudHost {
         const after = previewPlace(run, this.selectedCard, this.hoverHex, this.placeRot);
         if (after !== null) {
           color = [0.4, 1, 0.5];
-          this.preview = this.previewOf(ev, after, this.hoverHex, { upgrade: !fresh, half: !fresh && cardsIn(hx) + cardsOf(card.level ?? 1) === 3, oriented, drop: null });
+          this.preview = this.previewOf(ev, after, this.hoverHex, { upgrade: !fresh, half: !fresh && stackOnlyHalf(hx, card.level ?? 1), oriented, drop: null });
           this.previewEv = after;
         }
       } else if (card !== undefined && (run.board.hexes[this.hoverHex]!.card === null || run.board.hexes[this.hoverHex]!.card === card.type)) color = [1, 0.35, 0.3];
@@ -386,7 +386,7 @@ export class Game implements HudHost {
           traits: this.screen === 'ritual' || tr === null || traitCount(tr) === 0 ? [] : TRAITS.filter((t) => tr[t] > 0),
           stack: card !== undefined && built && h.card === card.type && canPlace(run, this.selectedCard, i),
           half: built && h.half === true,
-          stackHalf: built && cardsIn(h) + cardsOf(card?.level ?? 1) === 3,
+          stackHalf: built && stackOnlyHalf(h, card?.level ?? 1),
         });
       }
     }
@@ -507,7 +507,7 @@ export class Game implements HudHost {
       this.horde = 1;
       const many = (e: Eval): Eval => ({ ...e, squads: e.squads.map((s) => (s.count > 1 ? { ...s, count: s.count * mul } : s)) });
       const rv = run.rivals[target]!;
-      b = createBattle({ ev: many(ev), empire: run.empire, tier: playerTier(run), stat: 1 }, { ev: many(evalRival(run, target)), empire: rv.empire, tier: rivalTier(rv), stat: 1 }, run.seed + run.year, { record: true });
+      b = createBattle({ ev: many(ev), empire: run.empire, tier: playerRank(run), stat: 1 }, { ev: many(evalRival(run, target)), empire: rv.empire, tier: rivalRank(rv), stat: 1 }, run.seed + run.year, { record: true });
     }
     this.battle = b;
     this.ev = ev;
@@ -722,8 +722,9 @@ export class Game implements HudHost {
         if (this.screen !== 'title') return false;
         if (name === 'continue' && this.meta.run === null) return false;
         const seed = this.seedParam ?? ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0);
-        this.run = name === 'continue' ? this.meta.run! : createRun(seed, this.titleEmpire, this.titleDiff);
-        this.screen = 'build';
+        this.run = name === 'continue' ? this.meta.run! : createRun(seed, this.titleEmpire, this.titleDiff, true);
+        // 新开的一局先三选一（开局的第四张牌），挑完才进建造
+        this.screen = this.run.phase === 'loot' ? 'loot' : 'build';
         this.selectedCard = 0;
         this.selectedHex = -1;
         this.scouting = false;
@@ -731,7 +732,7 @@ export class Game implements HudHost {
         this.world.setView('build', this.run.target);
         this.sound.cue('horn');
         this.refresh(false);
-        this.say(name === 'continue' ? `接着第 ${this.run.year} 年` : '选一张牌，指着一块空地：头顶的 ⚡ 就是放下去之后开战前会被点亮几次。', C.brass, 5);
+        if (this.screen === 'build') this.say(`接着第 ${this.run.year} 年`, C.brass, 5);
         return true;
       }
       case 'quit':
@@ -880,15 +881,19 @@ export class Game implements HudHost {
         this.sound.cue('click');
         this.afterReport();
         return true;
-      case 'loot':
+      case 'loot': {
+        const opening = isOpening(run);
         if (this.screen !== 'loot' || !takeLoot(run, n)) return false;
         this.sound.cue(n < 0 ? 'coins' : 'place');
         this.screen = 'build';
-        this.selectedCard = n < 0 ? 0 : run.hand.length - 1;
+        // 战利品拿到手就选着它；开局挑完从头一张（农庄）开始摆
+        this.selectedCard = n < 0 || opening ? 0 : run.hand.length - 1;
         this.rotManual = false;
         this.refresh(false);
-        this.say(`第 ${run.year} 年`, C.ink, 1.6);
+        if (opening) this.say('选一张牌，指着一块空地：头顶的 ⚡ 就是放下去之后开战前会被点亮几次。', C.brass, 5);
+        else this.say(`第 ${run.year} 年`, C.ink, 1.6);
         return true;
+      }
     }
     return false;
   }

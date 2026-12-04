@@ -5,11 +5,11 @@ import { CARD, DIFFICULTY, EMPIRE, EMPIRES, EMPIRE_CARDS, MAX_LEVEL, TUNE } from
 import type { CardType, Empire } from './content';
 import { ARCS, HEX_COUNT, buildable, cardsIn, clearHex, cloneBoard, generateBoard, swapHexes } from './board';
 import type { Board } from './board';
-import { evaluate, tierOf } from './rules';
+import { evaluate, rankOf, tierOf } from './rules';
 import type { Eval } from './rules';
 import { createBattle } from './battle';
 import type { Battle } from './battle';
-import { aimHex, applyPlace, drawCard, growRival, rivalTier, rotChoices } from './ai';
+import { aimHex, applyPlace, drawCard, giftRival, growRival, rivalRank, rivalTier, rotChoices } from './ai';
 import type { Rival } from './ai';
 import { createRng, rngInt } from './rng';
 import type { Rng } from './rng';
@@ -73,7 +73,12 @@ function keep(run: Run, r: Rng): void {
 }
 const clampDiff = (d: number): number => Math.max(0, Math.min(DIFFICULTY.length - 1, Math.floor(d)));
 
-export function createRun(seed: number, empire: Empire, diff = 0): Run {
+/**
+ * draft = 开局三选一（游戏里是开着的）：开局手里只有农庄和两张专属牌，第四张从三张里挑——
+ * 头一张总是星象祭坛（想走飞升的不用赌抽不抽得到），另外两张是牌堆里随机的两种。挑完才进建造。
+ * 不开的话第四张直接随机发（测试里摆场面用）。
+ */
+export function createRun(seed: number, empire: Empire, diff = 0, draft = false): Run {
   const r = createRng(seed);
   const board = generateBoard(r);
   // 开局王令对着那座校场
@@ -81,6 +86,8 @@ export function createRun(seed: number, empire: Empire, diff = 0): Run {
   const d = DIFFICULTY[clampDiff(diff)]!;
   const rivals: Rival[] = EMPIRES.filter((e) => e !== empire).map((e) => {
     const rv: Rival = { empire: e, board: generateBoard(r), oracle: 0, walls: TUNE.walls, bank: 0 };
+    // 和玩家一样不用赌抽不抽得到祭坛：开局就有一座
+    giftRival(rv, 'altar', LAST_YEAR);
     growRival(rv, d, d.head, r, LAST_YEAR);
     rv.oracle = 0;
     return rv;
@@ -92,6 +99,17 @@ export function createRun(seed: number, empire: Empire, diff = 0): Run {
     hand: [{ type: def.start, loot: false }, { type: def.hand[0], loot: false }, { type: def.hand[1], loot: false }, { type: drawCard(r, empire), loot: false }],
     redraws: 0, expands: 0, rivals, target: 0, phase: 'build', loot: null, last: null,
   };
+  if (draft) {
+    const fourth = run.hand.pop()!.type;
+    const offer: CardType[] = ['altar'];
+    if (fourth !== 'altar') offer.push(fourth);
+    while (offer.length < 3) {
+      const c = drawCard(r, empire);
+      if (!offer.includes(c)) offer.push(c);
+    }
+    run.loot = offer.map((type) => ({ type, loot: false }));
+    run.phase = 'loot';
+  }
   run.s = r.s;
   run.target = weakestRival(run);
   return run;
@@ -100,12 +118,16 @@ export function createRun(seed: number, empire: Empire, diff = 0): Run {
 export function playerTier(run: Run): number {
   return tierOf(run.oracle);
 }
+/** 神格走到哪了（带小数：离下一阶攒了几成）。兵的强度按它连着涨 */
+export function playerRank(run: Run): number {
+  return rankOf(run.oracle);
+}
 export function evalPlayer(run: Run): Eval {
-  return evaluate(run.board, run.empire, playerTier(run));
+  return evaluate(run.board, run.empire, playerRank(run));
 }
 export function evalRival(run: Run, i: number): Eval {
   const rv = run.rivals[i]!;
-  return evaluate(rv.board, rv.empire, rivalTier(rv));
+  return evaluate(rv.board, rv.empire, rivalRank(rv));
 }
 /** 对手的战力（含难度给它的血量、伤害倍数） */
 export function rivalPower(run: Run, i: number): number {
@@ -146,7 +168,7 @@ export function place(run: Run, handIdx: number, hex: number, rot = 0): boolean 
 export function previewPlace(run: Run, handIdx: number, hex: number, rot = 0): Eval | null {
   if (!canPlace(run, handIdx, hex)) return null;
   const undo = applyPlace(run.board, run.hand[handIdx]!.type, hex, rot, run.hand[handIdx]!.level ?? 1);
-  const ev = evaluate(run.board, run.empire, playerTier(run));
+  const ev = evaluate(run.board, run.empire, playerRank(run));
   undo();
   return ev;
 }
@@ -159,7 +181,7 @@ export function bestRotFor(run: Run, handIdx: number, hex: number): number {
   let best = 0, bv = -Infinity;
   for (const r of rotChoices(run.board, hex)) {
     h.rot = r;
-    const v = evaluate(run.board, run.empire, playerTier(run)).power;
+    const v = evaluate(run.board, run.empire, playerRank(run)).power;
     if (v > bv) { bv = v; best = r; }
   }
   undo();
@@ -277,7 +299,7 @@ export function drop(run: Run, from: number, to: number, aim = true): DropKind |
   if (k === 'merge') { merge(run, from, to); return k; }
   move(run, from, to);
   if (aim) {
-    const tier = playerTier(run);
+    const tier = playerRank(run);
     aimHex(run.board, run.empire, tier, to);
     if (k === 'swap') aimHex(run.board, run.empire, tier, from);
   }
@@ -289,7 +311,7 @@ export function previewDrop(run: Run, from: number, to: number, aim = true): Eva
   const board = run.board, gold = run.gold;
   run.board = cloneBoard(board);
   drop(run, from, to, aim);
-  const ev = evaluate(run.board, run.empire, playerTier(run));
+  const ev = evaluate(run.board, run.empire, playerRank(run));
   run.board = board;
   run.gold = gold;
   return ev;
@@ -364,7 +386,7 @@ export function beginBattle(run: Run, record = false, autoPlayer = false): Battl
   keep(run, r);
   const rv = run.rivals[run.target]!;
   run.phase = 'battle';
-  return createBattle({ ev: evalPlayer(run), empire: run.empire, tier: playerTier(run), stat: 1 }, { ev: evalRival(run, run.target), empire: rv.empire, tier: rivalTier(rv), stat: DIFFICULTY[run.diff]!.stat }, seed, { record, autoPlayer });
+  return createBattle({ ev: evalPlayer(run), empire: run.empire, tier: playerRank(run), stat: 1 }, { ev: evalRival(run, run.target), empire: rv.empire, tier: rivalRank(rv), stat: DIFFICULTY[run.diff]!.stat }, seed, { record, autoPlayer });
 }
 
 /** 一场打完：算账、两边都过一年、发牌。赢了进战利品，打下第十二场就统一了 */
@@ -415,7 +437,11 @@ export function endBattle(run: Run, b: Battle): Report {
   return rep;
 }
 
-/** 拿第 i 张战利品；i = -1 折成金币 */
+/** 眼下这个三选一是不是开局的那一个（还没打过仗） */
+export function isOpening(run: Run): boolean {
+  return run.phase === 'loot' && run.year === 1 && run.wins + run.losses === 0;
+}
+/** 拿第 i 张战利品（开局三选一也走这里）；i = -1 折成金币 */
 export function takeLoot(run: Run, i: number): boolean {
   if (run.phase !== 'loot' || run.loot === null) return false;
   const c = run.loot[i];

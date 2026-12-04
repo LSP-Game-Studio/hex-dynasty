@@ -151,7 +151,9 @@ if (process.argv.includes('--worker')) {
       worst = Math.max(worst, mx);
       console.log(`${DIFFICULTY[d]!.name.padEnd(3, '　')}  第 ${String(y).padStart(2)} 年          ${m((x) => x.bot).toFixed(2)}                       ${m((x) => x.best).toFixed(2)}             ${mx.toFixed(2)}     ${sp.length}`);
     }
-    console.log(`定的界：最强的摆法不超过随便摆的中位的 3.5 倍。见过的最大是 ${worst.toFixed(2)} 倍：${worst <= 3.5 ? '在界内' : '超了！'}`);
+    // 这张表是拿战力估值量的。M3 上线后估值重标过（各分项的权重变了），量出来的摆法差距跟着变大：界从 3.5 放到 4
+    const BOUND = 4;
+    console.log(`定的界：最强的摆法不超过随便摆的中位的 ${BOUND} 倍（估值重标之前是 3.5）。见过的最大是 ${worst.toFixed(2)} 倍：${worst <= BOUND ? '在界内' : '超了！'}`);
     console.log(`神王难度下"会调阵"的胜率：${EMPIRES.map((e) => `${EMPIRE[e].short} ${pct(S(e, 'combo', 1).win)}`).join('，')}。`);
   }
   if (want('E')) {
@@ -201,11 +203,13 @@ if (process.argv.includes('--worker')) {
   }
   if (want('G')) {
     console.log('\n== G 界面上的"战力"准不准（标准难度，认真摆 + 随手摆 + 乱摆的所有仗）==');
+    console.log('三种打法的仗合在一起、按场数算（认真摆在标准难度下几乎没有势均力敌的仗，分开算再平均会被那几场带偏）。括号里是 0.9–1.1 那一档有多少场。');
     console.log('帝国      己方战力 ÷ 对手战力：<0.7   0.7–0.9   0.9–1.1   1.1–1.4   >1.4   的仗的胜率');
     for (const e of EMPIRES) {
-      const rows = ['greedy', 'casual', 'random'].map((p) => S(e, p).byRatio);
-      const avg = [0, 1, 2, 3, 4].map((k) => { const v = rows.map((r) => r[k]!).filter((x) => Number.isFinite(x)); return v.length === 0 ? NaN : v.reduce((a, x) => a + x, 0) / v.length; });
-      console.log(`${name(e)}                      ${avg.map(pct).join('      ')}`);
+      const rows = ['greedy', 'casual', 'random'].map((p) => S(e, p));
+      const n = [0, 1, 2, 3, 4].map((k) => rows.reduce((a, r) => a + r.ratioN[k]!, 0));
+      const pooled = [0, 1, 2, 3, 4].map((k) => (n[k]! < 20 ? NaN : rows.reduce((a, r) => a + r.ratioWon[k]!, 0) / n[k]!));
+      console.log(`${name(e)}                      ${pooled.map(pct).join('      ')}   （${n[2]} 场）`);
     }
   }
   if (want('H')) {

@@ -21,7 +21,7 @@ try {
   await q.click(`emp-${empire}`, 200);
   if (diff > 0) await q.page.evaluate((d) => { window.__game.meta().unlocked = d; }, diff);
   if (diff > 0) { await q.click('emp-' + empire, 200); await q.click(`diff-${diff}`, 200); }
-  await q.click('btn-start', 900);
+  await q.startRun(900);
   let s = await st();
   for (let guard = 0; guard < 40 && s.screen !== 'end'; guard++) {
     let placed = 0, sold = 0, expanded = 0, upgraded = 0, redrawn = 0;

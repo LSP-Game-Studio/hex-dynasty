@@ -357,12 +357,18 @@ function loot(run: Run, p: Policy, rnd: () => number): void {
 }
 
 export function playRun(seed: number, empire: Empire, diff: number, p: Policy, onYear?: (run: Run) => void): RunLog {
-  const run = createRun(seed, empire, diff);
+  // 和游戏里一样：开局三选一
+  const run = createRun(seed, empire, diff, true);
   const rnd = lcg(seed ^ 0x5bd1e995);
   const log: RunLog = { empire, result: 'lost', year: 1, losses: 0, fights: [], earned: run.gold, goldEnd: 0, spend: { redraw: 0, upgrade: 0, expand: 0, redraws: 0, upgrades: 0, demolished: 0, moves: 0 } };
   refunds = 0;
   spend = log.spend;
   const phase = (): Run['phase'] => run.phase;
+  if (phase() === 'loot') {
+    const g = run.gold;
+    loot(run, p, rnd);
+    log.earned += run.gold - g;
+  }
   for (let guard = 0; guard < 40 && phase() === 'build'; guard++) {
     buildPhase(run, p, rnd);
     pickTarget(run, p);

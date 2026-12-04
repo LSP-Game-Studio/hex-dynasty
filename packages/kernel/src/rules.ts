@@ -103,24 +103,32 @@ export function traitCount(t: TraitSet): number {
   return (t.bronze > 0 ? 1 : 0) + (t.sun > 0 ? 1 : 0) + (t.bandage > 0 ? 1 : 0) + (t.obsidian > 0 ? 1 : 0) + (t.thunder > 0 ? 1 : 0);
 }
 
-/** 一队兵折成多少个"凡人步兵"（不含神格阶）。各项系数是对决标定出来的（tools/sim/src/calib.ts） */
+/**
+ * 一队兵折成多少个"凡人步兵"（不含神格阶）。各项系数是对决标定出来的（tools/sim/src/calib.ts）。
+ * M3 改了站位（同营成组、豹武士绕翼）之后重标过一遍：步兵、兵马俑、重盾原先低估了两到五成，没带开场一扑的豹武士高估了两三成。
+ */
 export function squadPower(s: Squad): number {
   const t = s.traits;
   const k = s.kind;
   const hp = s.hp * (1 / (1 - Math.min(0.75, s.armor))) * (1 + s.shield) * (t.bandage > 0 ? 1 + t.bandage * 1.9 : 1);
-  const dmg = s.dmg * (t.obsidian > 0 ? 1.15 + 0.2 * t.obsidian : 1) * (t.thunder > 0 ? 1.25 + 0.1 * t.thunder : 1) * (t.sun > 0 && k === 'line' ? 1.1 + 0.04 * t.sun : 1) * (k === 'jaguar' ? 1 + 0.5 * s.opener : 1);
-  const edge = k === 'line' ? 0.86 : k === 'terracotta' ? 1.1 : k === 'jaguar' ? 0.8 : k === 'hoplite' ? 1.45 : k === 'sphinx' ? 1.6 : k === 'serpent' ? 2.0 : k === 'colossus' ? 1.6 : k === 'hydra' ? 1.55 : 1;
+  const dmg = s.dmg * (t.obsidian > 0 ? 1.15 + 0.2 * t.obsidian : 1) * (t.thunder > 0 ? 1.2 + 0.22 * t.thunder : 1) * (t.sun > 0 && k === 'line' ? 1.3 + 0.1 * t.sun : 1) * (k === 'jaguar' ? 1 + 1.2 * s.opener : 1);
+  const edge = k === 'line' ? 1.0 : k === 'guard' ? 1.08 : k === 'terracotta' ? 1.47 : k === 'jaguar' ? 0.7 : k === 'hoplite' ? 2.05 : k === 'sphinx' ? 1.6 : k === 'serpent' ? 2.0 : k === 'colossus' ? 1.6 : k === 'hydra' ? 1.55 : 1;
   return s.count * Math.sqrt(hp * dmg * s.rate) * edge;
 }
 function towerPower(tw: TowerSpec): number {
   const t = tw.traits;
   const mul = (t.sun > 0 ? 1.2 + 0.1 * t.sun : 1) * (t.obsidian > 0 ? 1.1 + 0.08 * t.obsidian : 1) * (t.thunder > 0 ? 1.2 + 0.08 * t.thunder : 1);
-  return Math.sqrt((tw.dmg / tw.period) / TUNE.unitDmg) * (tw.kind === 'crossbow' ? 2.5 : 3.1) * mul + (tw.volley * tw.dmg * mul) / TUNE.unitHp * 0.5;
+  // 伤害翻 2.5 倍（三级）实打出来是 2 倍上下：按 0.75 次方算
+  return Math.pow((tw.dmg / tw.period) / TUNE.unitDmg, 0.75) * (tw.kind === 'crossbow' ? 2.1 : 3.2) * mul + (tw.volley * tw.dmg * mul) / TUNE.unitHp * 0.5;
 }
 
+/**
+ * tier 可以带小数：整数部分是第几阶（王令射几道、画面上的金幡光环），小数部分是离下一阶走了多远。
+ * 兵的血量、伤害和估出来的战力按它在两阶之间连着涨（rankOf 把神谕折成这个数），所以飞升那一下只多一道王令，不再整体跳一截。
+ */
 export function evaluate(board: Board, owner: Empire, tier = 1): Eval {
   const T = TUNE;
-  const cas = runCascade(board, tier);
+  const cas = runCascade(board, Math.floor(tier));
   const stats: (HexStats | null)[] = [];
   const ev: Eval = { cascade: cas, stats, gold: 0, oracle: 0, squads: [], towers: [], pyramids: [], bolts: [], calendars: [], altars: [], triggers: new Array<Trigger | null>(HEX_COUNT).fill(null), miracleRate: 1, bountyCap: 0, power: 0, units: 0 };
   const at = (i: number): CardType | null => cardAt(board, i);
@@ -317,18 +325,37 @@ export function evaluate(board: Board, owner: Empire, tier = 1): Eval {
     ev.gold += st.gold;
     ev.oracle += st.oracle;
   }
+  for (const s of ev.squads) ev.units += s.count;
+  const parts = powerParts(ev);
   let p = 0;
-  for (const s of ev.squads) {
-    p += squadPower(s);
-    ev.units += s.count;
-  }
-  for (const tw of ev.towers) p += towerPower(tw);
-  for (const py of ev.pyramids) p += (py.dmg / 22) * 5.2;
-  for (const b of ev.bolts) p += (b.n * b.dmg) / T.unitHp * 0.9;
+  for (const k of POWER_PARTS) p += POWER_W[k] * parts[k];
+  // 祭坛让神迹来得更快：每多一成充能，全军多算一点
+  p *= 1 + 0.12 * (ev.miracleRate - 1);
+  ev.power = p * tierMul(TIER_EDGE, tier);
+  return ev;
+}
+
+/** 战力估值的分项：每种兵各一项，加上箭楼、连弩、金字塔的光、天雷、历法石的复读、祭坛的再动 */
+export type PowerPart = UnitKind | 'tower' | 'crossbow' | 'pyramid' | 'bolt' | 'calendar' | 'altar';
+export const POWER_PARTS: readonly PowerPart[] = ['guard', 'line', 'terracotta', 'jaguar', 'hoplite', 'anubis', 'sphinx', 'serpent', 'colossus', 'hydra', 'tower', 'crossbow', 'pyramid', 'bolt', 'calendar', 'altar'];
+/**
+ * 每个分项再乘的权重：拿机器人打出来的真仗回归出来的（tools/sim/src/fit.ts）——对决标定（calib.ts）只量得出"一样东西对一堆步兵"，
+ * 混着打的时候谁值多少要看真仗。步兵那一项固定是 1，其余的是相对它的。
+ */
+export const POWER_W: Record<PowerPart, number> = { guard: 0.75, line: 1.0, terracotta: 0.9, jaguar: 1.15, hoplite: 0.9, anubis: 1.45, sphinx: 1.35, serpent: 1.1, colossus: 1.25, hydra: 1.2, tower: 1.35, crossbow: 1.5, pyramid: 1.5, bolt: 1.05, calendar: 0.9, altar: 1.15 };
+/** 一座岛的战力拆成分项（没乘权重、神迹和神格阶） */
+export function powerParts(ev: Eval): Record<PowerPart, number> {
+  const T = TUNE;
+  const out = Object.fromEntries(POWER_PARTS.map((k) => [k, 0])) as Record<PowerPart, number>;
+  for (const s of ev.squads) out[s.kind] += squadPower(s);
+  for (const tw of ev.towers) out[tw.kind] += towerPower(tw);
+  // 金字塔的光原先高估了近一倍（一道最多烧六个，伤害再高也烧不出更多）；天雷原先低估了近一半
+  for (const py of ev.pyramids) out.pyramid += Math.pow(py.dmg / 22, 0.78) * 4.0;
+  for (const b of ev.bolts) out.bolt += (b.n * b.dmg) / T.unitHp * 1.65;
   const trigValue = (i: number): number => {
     const tg = ev.triggers[i];
     if (tg == null) return 0;
-    if (tg.k === 'reinforce') return squadPower(ev.squads[tg.squad]!) * T.reinforce * 0.4;
+    if (tg.k === 'reinforce') return squadPower(ev.squads[tg.squad]!) * T.reinforce * 0.6;
     if (tg.k === 'volley') return towerPower(ev.towers[tg.tower]!) * 0.15;
     if (tg.k === 'beam') return (ev.pyramids[tg.pyramid]!.dmg / 22) * 0.6;
     if (tg.k === 'bolt') return (tg.dmg / T.unitHp) * 1.1;
@@ -336,14 +363,23 @@ export function evaluate(board: Board, owner: Empire, tier = 1): Eval {
     return 0.6;
   };
   // 援军一队加起来不超过原队的四成，所以圈数再多也只算到三圈
-  for (const c of ev.calendars) for (const i of c.hexes) p += (ev.triggers[i]!.k === 'reinforce' || ev.triggers[i]!.k === 'guard' ? Math.min(3, c.turns) : c.turns) * trigValue(i);
-  for (const a of ev.altars) for (const i of a.hexes) p += 1.2 * trigValue(i);
-  // 祭坛让神迹来得更快：每多一成充能，全军多算一点
-  p *= 1 + 0.12 * (ev.miracleRate - 1);
-  ev.power = p * TIER_EDGE[Math.max(1, Math.min(MAX_TIER, tier)) - 1]!;
-  return ev;
+  for (const c of ev.calendars) for (const i of c.hexes) out.calendar += (ev.triggers[i]!.k === 'reinforce' || ev.triggers[i]!.k === 'guard' ? Math.min(3, c.turns) : c.turns) * trigValue(i);
+  for (const a of ev.altars) for (const i of a.hexes) out.altar += 1.2 * trigValue(i);
+  return out;
 }
 
+/** 神格走到哪了：1 = 凡人，2 = 第二阶，3 = 第三阶，中间是小数（神谕离下一阶攒了几成）。到了第三阶封顶 */
+export function rankOf(oracle: number): number {
+  const [a, b] = TUNE.tierAt;
+  if (oracle >= b) return MAX_TIER;
+  return oracle >= a ? 2 + (oracle - a) / (b - a) : 1 + Math.max(0, oracle) / a;
+}
+/** 一张"每一阶一个数"的表（tierStat、TIER_EDGE）在带小数的阶上取值：两阶之间线性地连起来 */
+export function tierMul(table: readonly number[], rank: number): number {
+  const r = Math.max(1, Math.min(MAX_TIER, rank));
+  const i = Math.floor(r);
+  return i >= MAX_TIER ? table[MAX_TIER - 1]! : table[i - 1]! + (table[i]! - table[i - 1]!) * (r - i);
+}
 /** 神谕攒到这个数是第几阶 */
 export function tierOf(oracle: number): number {
   return oracle >= TUNE.tierAt[1] ? 3 : oracle >= TUNE.tierAt[0] ? 2 : 1;

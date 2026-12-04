@@ -62,7 +62,7 @@ export const CARD: Record<CardType, CardDef> = {
   bronze: { name: '青铜铸坊', short: '铸坊', empire: null, role: 'mutator', tag: '异变·重甲', desc: '邻格的兵披上【玄铜重甲】：正面减伤、不怕撞。每被脉冲点一次再厚一层。', orient: 'none' },
   barracks: { name: '征兵校场', short: '校场', empire: null, role: 'finisher', tag: '军阵', desc: '出步兵方阵。每被脉冲点一次，兵力 +35%。邻格的神赐词条全都继承。', orient: 'none' },
   tower: { name: '瞭望箭楼', short: '箭楼', empire: null, role: 'finisher', tag: '远程', desc: '开战后从本岛往战场上射。继承邻格的词条（日炎箭、雷箭、锯刃箭）；每被点一次射得更快。', orient: 'none' },
-  altar: { name: '星象祭坛', short: '祭坛', empire: null, role: 'conduit', tag: '飞升·直传', desc: '每年出神谕，攒够了全国飞升一阶；神迹充能更快。被脉冲点到时，脉冲沿原方向穿过去，点亮身后的第一座建筑。战中每放一次神迹，邻格建筑再动一次。', orient: 'none' },
+  altar: { name: '星象祭坛', short: '祭坛', empire: null, role: 'conduit', tag: '飞升·直传', desc: '每年出神谕：神谕越多全军越强，攒够了全国飞升一阶；神迹充能更快。被脉冲点到时，脉冲沿原方向穿过去，点亮身后的第一座建筑。战中每放一次神迹，邻格建筑再动一次。', orient: 'none' },
   market: { name: '黄金商栈', short: '商栈', empire: null, role: 'starter', tag: '经济', desc: '每年出金币；每挨着一座别国的建筑多一半。己方每打倒一个精英或巨像，当场进账。', orient: 'none' },
 
   pyramid: { name: '黄金金字塔', short: '金字塔', empire: 'egypt', role: 'starter', tag: '起点·射线', desc: '开战前朝正前方射一道日光，点亮沿途所有建筑；邻格的远程带【太阳灼烧】。战中每 4 秒塔尖射一道光，充能越多越粗。', orient: 'dir' },

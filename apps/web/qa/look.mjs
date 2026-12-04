@@ -13,7 +13,7 @@ try {
   await q.open('fresh=1&mute=1&seed=11');
   await q.click(`emp-${empire}`, 500);
   await shot('01-title');
-  await q.click('btn-start', 1200);
+  await q.startRun(1200);
   await shot('02-build');
   // 指着一块空地：预览
   let s = await st();

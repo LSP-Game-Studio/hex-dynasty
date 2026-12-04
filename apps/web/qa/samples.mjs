@@ -5,7 +5,7 @@ import { sleep, start } from './lib.mjs';
 const q = await start({ width: 1280, height: 720 });
 try {
   await q.open('fresh=1&seed=7');
-  await q.click('btn-start', 1200);
+  await q.startRun(1200);
   const s = await q.state();
   const empty = s.run.hexes.findIndex((h, i) => i > 0 && h.unlocked && h.card === null && h.buildable);
   await q.clickHex(empty, 500);

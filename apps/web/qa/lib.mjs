@@ -76,6 +76,13 @@ export async function start({ width = 1600, height = 900, headed = false } = {})
       await page.mouse.click(p.x + p.width / 2, p.y + p.height / 2);
       await sleep(wait);
     },
+    /** 点「开始」。新开的一局先是开局三选一：挑第 pick 张（-1 = 都不要折成金币；null = 不挑，停在三选一上） */
+    async startRun(wait = 800, pick = 0) {
+      await q.click('btn-start', wait);
+      if (pick === null) return;
+      const s = await q.state();
+      if (s.screen === 'loot') await q.click(pick < 0 ? 'btn-cash' : `loot-${pick}`, 400);
+    },
     async key(code, wait = 150) {
       await page.keyboard.press(code);
       await sleep(wait);

@@ -1,5 +1,5 @@
 // 整套流程的自检：起 Vite、无头 Chrome 打开游戏，照着真人的操作走（鼠标点界面上的按钮和岛上的格子、按住拖、键盘按快捷键）：
-//   A 标题：换帝国、看帮助、开始
+//   A 标题：换帝国、看帮助、开始（先是开局三选一）
 //   B 建造：指着空地看预览（⚡ 连锁 +N、头顶的小牌子）→ 放牌 → 有朝向的牌先转再放、放下再转 → 扩地
 //           → 两座同名同级的拖到一起合并 → 拖到空地搬走、拖到别的建筑上互换（不花钱，拖着就有预览）→ 同名牌叠上去（头顶冒 ⬆；二级上先攒半级 ★★◐，再一张才到三级）→ 花钱升级
 //           → 拆除（点两次才真拆、Esc 取消、王城拆不了、拆完那一格能再放牌、头顶的 ⚡ 当场跟着变）→ 换牌（越换越贵）、卖牌 → 换对手、侦察
@@ -46,9 +46,13 @@ try {
   await shot('02-help');
   await q.key('Escape', 250);
   q.check('Esc 关掉它', (await st()).help === false);
-  await q.click('btn-start', 1000);
+  await q.startRun(1000, null);
   s = await st();
-  q.check('开始：古埃及，进了建造，手里四张牌（农庄、金字塔、陵墓 + 一张），三颗心', s.screen === 'build' && s.run.empire === 'egypt' && s.run.hand.length === 4 && s.run.hand[0] === 'farm' && s.run.hand[1] === 'pyramid' && s.run.hand[2] === 'tomb' && s.run.hearts === 3, JSON.stringify(s.run.hand));
+  q.check('开始：先是开局三选一，头一张是星象祭坛，三张不重样；手里先有农庄和两张专属牌', s.screen === 'loot' && s.run.phase === 'loot' && s.run.loot.length === 3 && s.run.loot[0] === 'altar' && new Set(s.run.loot).size === 3 && s.run.hand.length === 3 && (await probe('loot-title')) !== null, JSON.stringify(s.run.loot));
+  await shot('02b-opening-pick');
+  await q.click('loot-0', 500);
+  s = await st();
+  q.check('挑了祭坛：古埃及，进了建造，手里四张牌（农庄、金字塔、陵墓 + 挑的那张祭坛），三颗心', s.screen === 'build' && s.run.empire === 'egypt' && s.run.hand.length === 4 && s.run.hand[0] === 'farm' && s.run.hand[1] === 'pyramid' && s.run.hand[2] === 'tomb' && s.run.hand[3] === 'altar' && s.run.hearts === 3, JSON.stringify(s.run.hand));
   q.check('开局：王令对着校场，校场开战前被点亮一次', s.ev.acts[hexOf(s, 'barracks')] === 1 && s.ev.acts.reduce((x, y) => x + y, 0) === 1);
   await shot('03-build');
 
@@ -348,7 +352,7 @@ try {
   s = await st();
   q.check('旧版本的存档不认：从头开始，难度没被带过来', s.screen === 'title' && s.unlocked === 0 && s.saved === false);
   await q.click('emp-qin', 200);
-  await q.click('btn-start', 900);
+  await q.startRun(900);
   s = await st();
   const e0 = empties(s)[0];
   await q.clickHex(e0, 400);
@@ -364,7 +368,7 @@ try {
   for (const e of ['egypt', 'aztec', 'qin', 'greece']) {
     await q.open('fresh=1&mute=1&seed=21');
     await q.click(`emp-${e}`, 200);
-    await q.click('btn-start', 800);
+    await q.startRun(800);
     await q.cheat('grow', 4);
     await toBattle();
     await sleep(1500);
@@ -388,7 +392,7 @@ try {
   for (const [key, emp, test, what] of presets) {
     await q.open('fresh=1&mute=1&seed=33');
     await q.click(`emp-${emp}`, 200);
-    await q.click('btn-start', 800);
+    await q.startRun(800);
     const ok = await q.cheat('preset', key);
     await sleep(700);
     s = await st();
@@ -413,7 +417,7 @@ try {
   await q.open('mute=1&seed=7');
   await q.page.evaluate(() => localStorage.clear());
   await q.open('mute=1&seed=7');
-  await q.click('btn-start', 800);
+  await q.startRun(800);
   await q.cheat('almostWon');
   await toBattle();
   await finish('win');
@@ -427,7 +431,7 @@ try {
 
   // ───── H 后期的大场面 ─────
   await q.click('emp-greece', 200);
-  await q.click('btn-start', 800);
+  await q.startRun(800);
   await q.cheat('grow', 13);
   await sleep(600);
   await shot('17-late-build');

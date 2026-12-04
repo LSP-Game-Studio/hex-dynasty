@@ -5,7 +5,7 @@ import type { CardType, DifficultyDef, Empire } from './content';
 import { ARCS, HEX_COUNT, buildable, cardsIn, cardsOf, clearHex, setCards, swapHexes } from './board';
 import type { Board } from './board';
 import { linkChoices } from './cascade';
-import { evaluate, tierOf } from './rules';
+import { evaluate, rankOf, tierOf } from './rules';
 import type { Eval } from './rules';
 import { pickWeighted, rngInt, rngNext } from './rng';
 import type { Rng } from './rng';
@@ -230,7 +230,17 @@ export interface Rival {
 export function rivalTier(rv: Rival): number {
   return tierOf(rv.oracle);
 }
+/** 对手的神格走到哪了（带小数，见 rankOf）：估战力、开战时用 */
+export function rivalRank(rv: Rival): number {
+  return rankOf(rv.oracle);
+}
 const RIVAL_W: Weights = { power: 1, oracle: 0.25, gold: 0 };
+
+/** 开局送对手一座建筑（玩家开局三选一里总有祭坛，对手开局也有一座）：放在分数最高的那一格 */
+export function giftRival(rv: Rival, type: CardType, yearsLeft: number): void {
+  const p = bestPlacement(rv.board, rv.empire, 1, type, RIVAL_W, yearsLeft);
+  if (p !== null) applyPlace(rv.board, type, p.hex, p.rot);
+}
 
 /** 对手长一年：拿牌、摆牌（认真的概率 = skill）、收神谕；没地方了就自己开一段外圈；岛摆满了，认真的那部分牌会拆一座换上去 */
 export function growRival(rv: Rival, diff: DifficultyDef, cards: number, r: Rng, yearsLeft: number): void {

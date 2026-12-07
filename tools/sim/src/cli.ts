@@ -1,13 +1,14 @@
-// pnpm sim [每格多少局] [--only A,B,…] [--jobs n]：把验收表（A–I）打出来（docs/设计.md 里的数就是从这里抄的）。
+// pnpm sim [每格多少局] [--only A,B,…] [--jobs n]：把验收表（A–L）打出来（docs/设计.md 里的数就是从这里抄的）。
 // 每一格 = 一个帝国 × 一种打法 × 一档难度，跑 n 局整局；格子分给几个子进程并行跑。
 import { fork } from 'node:child_process';
 import { cpus } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { DIFFICULTY, EMPIRE, EMPIRES, MAX_ACTS, NO_TRAITS, TUNE, createBattle, runBattle } from '@hex/kernel';
+import { DIFFICULTY, EMPIRE, EMPIRES, MAX_ACTS, NO_TRAITS, RECIPES, TERRAIN_MIX, TUNE, createBattle, runBattle } from '@hex/kernel';
 import type { Empire, Eval, Squad } from '@hex/kernel';
 import { ARMY, CASUAL, COMBO, GOLD, GREEDY, NOTHING, ORACLE, RANDOM, playRun } from './bot';
 import type { Policy } from './bot';
 import { layoutSpread } from './layout';
+import { recipeValue } from './recipes';
 import { runs, summarize } from './play';
 import type { Summary } from './play';
 
@@ -28,9 +29,32 @@ const POLICIES: Record<string, Policy> = {
 };
 interface Cell {
   e: Empire;
+  /** 打法；后面可以带 @改法（见 TWEAK）：同一个机器人，临时改几个数再跑 */
   p: string;
   diff: number;
+  /** 这一格跑几局（缺省是命令行给的那个数；对照用的格子跑一半） */
+  n?: number;
 }
+/** 对照用的改法：跑之前改，跑完改回去 */
+const TWEAK: Record<string, () => () => void> = {
+  // 关掉战果分级：没有大胜的加赠，惜败的抚恤照常
+  nograde: () => {
+    const T = TUNE as unknown as Record<string, number>;
+    const keep = [T.gradeCrush!, T.nearLossGold!];
+    T.gradeCrush = 9; T.nearLossGold = 1;
+    return () => { T.gradeCrush = keep[0]!; T.nearLossGold = keep[1]!; };
+  },
+  // 关掉配方成了的奖励
+  norecipe: () => {
+    const T = TUNE as unknown as Record<string, number>;
+    const keep = T.recipeBoost!;
+    T.recipeBoost = 1;
+    return () => { T.recipeBoost = keep; };
+  },
+  // 地形配比的两种试验（只在模拟里）
+  own: () => { TERRAIN_MIX.mode = 'own'; return () => { TERRAIN_MIX.mode = 'equal'; }; },
+  short: () => { TERRAIN_MIX.mode = 'short'; return () => { TERRAIN_MIX.mode = 'equal'; }; },
+};
 interface Spread {
   year: number;
   bot: number;
@@ -54,7 +78,13 @@ function spreads(e: Empire, n: number, diff: number): Spread[] {
 if (process.argv.includes('--worker')) {
   process.on('message', (m: { cell: Cell; n: number }) => {
     if (m.cell.p === 'spread') process.send!({ key: key(m.cell), spread: spreads(m.cell.e, Math.max(6, Math.round(m.n / 12)), m.cell.diff) });
-    else process.send!({ key: key(m.cell), s: summarize(runs(m.cell.e, POLICIES[m.cell.p]!, m.n, m.cell.diff)) });
+    else {
+      const [p, tweak] = m.cell.p.split('@');
+      const undo = tweak !== undefined ? TWEAK[tweak]!() : undefined;
+      const s = summarize(runs(m.cell.e, POLICIES[p!]!, m.cell.n ?? m.n, m.cell.diff));
+      undo?.();
+      process.send!({ key: key(m.cell), s });
+    }
   });
 } else {
   const args = process.argv.slice(2);
@@ -63,9 +93,11 @@ if (process.argv.includes('--worker')) {
   const jobs = Math.max(1, Number(args.includes('--jobs') ? args[args.indexOf('--jobs') + 1] : Math.min(8, cpus().length - 1)));
   const want = (x: string): boolean => only === '' || only.includes(x);
   const cells: Cell[] = [];
-  const need = (p: string, diff = 0): void => {
-    for (const e of EMPIRES) if (!cells.some((c) => c.e === e && c.p === p && c.diff === diff)) cells.push({ e, p, diff });
+  const need = (p: string, diff = 0, runsPer?: number): void => {
+    for (const e of EMPIRES) if (!cells.some((c) => c.e === e && c.p === p && c.diff === diff)) cells.push({ e, p, diff, ...(runsPer !== undefined ? { n: runsPer } : {}) });
   };
+  /** 对照用的格子跑一半的局数 */
+  const half = Math.max(20, Math.round(n / 2));
   if (want('A') || want('C') || want('F') || want('G')) for (const p of ['greedy', 'casual', 'random', 'nothing']) need(p);
   if (want('B')) { need('greedy', 1); for (let d = 1; d < DIFFICULTY.length; d++) need('combo', d); }
   if (want('C')) need('combo');
@@ -75,11 +107,13 @@ if (process.argv.includes('--worker')) {
   if (want('F')) need('gold');
   if (want('H')) { need('greedy'); for (const p of ['combo', 'cStrongest', 'cWeakest', 'cNomiracle']) need(p, 1); }
   if (want('I')) { need('greedy'); need('nodemolish'); need('combo', 1); need('cNodemolish', 1); }
+  if (want('J')) { need('casual'); need('greedy'); need('combo', 1); need('casual@nograde'); need('greedy@nograde'); need('combo@nograde', 1, half); need('casual@norecipe'); need('combo@norecipe', 1, half); }
+  if (want('K')) { need('casual'); need('combo', 1); for (const t of ['own', 'short']) { need(`casual@${t}`); need(`combo@${t}`, 1, half); } }
 
   const out = new Map<string, Summary>();
   const spreadOut = new Map<string, Spread[]>();
   const t0 = Date.now();
-  await new Promise<void>((done) => {
+  if (cells.length > 0) await new Promise<void>((done) => {
     let next = 0, live = 0;
     const self = fileURLToPath(import.meta.url);
     for (let j = 0; j < Math.min(jobs, cells.length); j++) {
@@ -167,7 +201,7 @@ if (process.argv.includes('--worker')) {
     }
     // 跨阶：同样 12 个步兵，高一阶、高两阶顶多少个凡人步兵（对决量出来的）
     const line = (count: number): Squad => ({ kind: 'line', count, hp: 1, dmg: 1, rate: 1, armor: 0, shield: 0, traits: { ...NO_TRAITS }, opener: 0, from: 1, surge: false });
-    const army = (k: number): Eval => ({ cascade: { acts: [], charge: [], pulses: [], waves: 0, walls: [], links: [], rays: [] }, stats: [], gold: 0, oracle: 0, squads: [line(k)], towers: [], pyramids: [], bolts: [], calendars: [], altars: [], triggers: new Array(19).fill(null), miracleRate: 0, bountyCap: 0, power: 0, units: 0 });
+    const army = (k: number): Eval => ({ cascade: { acts: [], charge: [], pulses: [], waves: 0, walls: [], links: [], rays: [] }, stats: [], gold: 0, oracle: 0, squads: [line(k)], towers: [], pyramids: [], bolts: [], calendars: [], altars: [], triggers: new Array(19).fill(null), miracleRate: 0, bountyCap: 0, power: 0, units: 0, recipes: [] });
     const equal = (tier: number): number => {
       let lo = 1, hi = 80;
       while (hi - lo > 1) {
@@ -257,5 +291,62 @@ if (process.argv.includes('--worker')) {
       console.log(`${name(e)}       ${pct(a.win)}   ${pct(b.win)}  ${((a.win - b.win) * 100).toFixed(0).padStart(3)} 点 |      ${pct(c.win)}   ${pct(d.win)}  ${((c.win - d.win) * 100).toFixed(0).padStart(3)} 点 |                        ${b.goldAt[2]!.toFixed(0).padStart(5)}                              ${pct(b.maxedEarly)}`);
     }
     console.log(`四个帝国合计：标准 ${((all('greedy', (s) => s.win) - all('nodemolish', (s) => s.win)) * 100).toFixed(0)} 点，神王 ${((all('combo', (s) => s.win, 1) - all('cNodemolish', (s) => s.win, 1)) * 100).toFixed(0)} 点。`);
+  }
+  if (want('J')) {
+    console.log('\n== J 别国的牌用上了没有、配方成了几套、战果怎么分级（随手摆、认真摆在标准难度；会调阵在神王难度）==');
+    const rows: [string, string, number][] = [['随手摆（标准）', 'casual', 0], ['认真摆（标准）', 'greedy', 0], ['会调阵（神王）', 'combo', 1]];
+    const f = (x: number): string => (Number.isFinite(x) ? x.toFixed(1) : '—').padStart(4);
+    console.log('打法            岛上别国的专属建筑平均几座：第 3 / 6 / 9 / 12 年   第 12 年一座都没有的局 | 至少成过一套配方的局  一局平均成几套 | 赢的仗：大胜 / 胜 / 险胜   输的仗里惜败');
+    for (const [label, p, d] of rows) {
+      console.log(`${label.padEnd(8, '　')}          ${[0, 1, 2, 3].map((k) => f(all(p, (s) => s.foreignAt[k]!, d))).join(' ')}                    ${pct(all(p, (s) => s.foreignNone12, d))}         |        ${pct(all(p, (s) => s.recipeAny, d))}            ${f(all(p, (s) => s.recipeKinds, d))}      |      ${[0, 1, 2].map((k) => pct(all(p, (s) => s.grades[k]!, d))).join(' / ')}        ${pct(all(p, (s) => s.nearShare, d))}`);
+    }
+    // 改之前的数：上一版（战利品战后才掷、没有配方册、没有战果分级）用同样的量法量的，每种打法 240 局（四个帝国各 60）
+    console.log('改之前（上一版：战利品战后才掷、没有配方、没有战果分级；同样的量法，每种打法 240 局）：');
+    console.log('随手摆（标准）           1.5  2.8  2.9  2.9                      1%');
+    console.log('认真摆（标准）           0.9  1.8  1.6  1.3                     22%');
+    console.log('会调阵（神王）           0.6  1.6  1.6  1.4                     19%');
+    console.log('各套配方成过的局占多少：');
+    console.log(`配方        ${rows.map(([label]) => label).join('  ')}`);
+    for (const r of RECIPES) console.log(`${r.name.padEnd(6, '　')}        ${rows.map(([, p, d]) => pct(all(p, (s) => s.recipeShare[r.key] ?? 0, d))).join('            ')}`);
+    console.log('战果分级值多少（同一个机器人，开着 − 关掉；关掉 = 大胜没有加赠、惜败的抚恤照常；会调阵那两格各跑一半的局数）：');
+    console.log('帝国      标准·随手摆：开   关    差 | 标准·认真摆：开   关    差 | 神王·会调阵：开   关    差');
+    const pair = (e: Empire, p: string, d: number, tw: string): string => { const a = S(e, p, d).win, b = S(e, `${p}@${tw}`, d).win; return `${pct(a)} ${pct(b)} ${((a - b) * 100).toFixed(0).padStart(3)} 点`; };
+    for (const e of EMPIRES) console.log(`${name(e)}            ${pair(e, 'casual', 0, 'nograde')} |            ${pair(e, 'greedy', 0, 'nograde')} |            ${pair(e, 'combo', 1, 'nograde')}`);
+    const diffOf = (p: string, d: number, tw: string): string => ((all(p, (s) => s.win, d) - all(`${p}@${tw}`, (s) => s.win, d)) * 100).toFixed(0);
+    console.log(`四个帝国合计：随手摆 ${diffOf('casual', 0, 'nograde')} 点，认真摆 ${diffOf('greedy', 0, 'nograde')} 点，会调阵（神王）${diffOf('combo', 1, 'nograde')} 点。`);
+    console.log(`配方成了的奖励值多少（开着 − 关掉；关掉 = 配方成了主角建筑的产出不乘 ${TUNE.recipeBoost}）：随手摆（标准）${diffOf('casual', 0, 'norecipe')} 点，会调阵（神王）${diffOf('combo', 1, 'norecipe')} 点。`);
+  }
+  if (want('K')) {
+    console.log('\n== K 四国地形配比的试验（只在模拟里，游戏里没有上；圣山谁都是三座，内圈不动，只改外圈十格）==');
+    console.log('own = 每座岛多给自己专属牌亲和的地形（埃及河谷 4 格；阿兹特克密林、火山各 3；大秦密林、铜矿各 3）；short = 缺自己亲和的、多给别国亲和的（埃及外圈没有河谷）。');
+    console.log('古希腊专属牌的亲和只有圣山，两种配法下它自己的岛不变（变的是它的三个对手的岛）。神王那几格各跑一半的局数。');
+    console.log('帝国      标准·随手摆 胜率：现在  own  short | 神王·会调阵 胜率：现在  own  short | 第 9 年岛上别国建筑（神王·会调阵）：现在  own  short');
+    for (const e of EMPIRES) {
+      const w = (p: string, d: number): string => ['', '@own', '@short'].map((t) => pct(S(e, p + t, d).win)).join('  ');
+      console.log(`${name(e)}                     ${w('casual', 0)} |                    ${w('combo', 1)} |                                   ${['', '@own', '@short'].map((t) => S(e, 'combo' + t, 1).foreignAt[2]!.toFixed(1).padStart(4)).join('  ')}`);
+    }
+    const aw = (p: string, d: number): string => ['', '@own', '@short'].map((t) => pct(all(p + t, (s) => s.win, d))).join('  ');
+    console.log(`四个帝国合计                 ${aw('casual', 0)} |                    ${aw('combo', 1)} |                                   ${['', '@own', '@short'].map((t) => all('combo' + t, (s) => s.foreignAt[2]!, 1).toFixed(1).padStart(4)).join('  ')}`);
+  }
+  if (want('L')) {
+    console.log('\n== L 每套配方值多少（每套一座标准的岛：配方要的那几样 + 一座二级农庄 + 一两座校场；"大一点的岛"再加三座二级校场、一座二级箭楼）==');
+    console.log('值不值得凑 = 摆成了的最强摆法，对"把配方里别国的那几样换成校场"之后的最强摆法（去拿别国的牌，比多摆一座普通兵营强多少）；');
+    console.log('关系要不要紧 = 同样这几座建筑，摆成了的最强摆法，对不成这套配方的最强摆法。摆法是搜出来的；"对打"是两种摆法真打 80 场、成了的赢几成。');
+    console.log(`配方成了主角建筑的产出 ×${TUNE.recipeBoost}（双羽蛇另外不用分祭品）。括号里是把这一份关掉之后的数：光靠牌本来的搭配。`);
+    console.log('配方        小岛·值不值得凑：战力  对打      关系要不要紧：战力  对打 | 大一点的岛·值不值得凑：战力  对打      关系要不要紧：战力  对打');
+    const T = TUNE as unknown as Record<string, number>;
+    const boost = T.recipeBoost!;
+    for (const r of RECIPES) {
+      const cell = (big: boolean): string => {
+        const on = recipeValue(r.key, big);
+        T.recipeBoost = 1;
+        const off = recipeValue(r.key, big);
+        T.recipeBoost = boost;
+        const one = (a: { power: number; gold: number; duel: number }, b: { power: number; gold: number; duel: number }): string =>
+          r.key === 'bazaar' ? `金币 ×${a.gold.toFixed(2)}（×${b.gold.toFixed(2)}）   —      ` : `×${a.power.toFixed(2)}（×${b.power.toFixed(2)}） ${pct(a.duel)}（${pct(b.duel)}）`;
+        return `${one(on.worth, off.worth)}      ${one(on.relation, off.relation)}`;
+      };
+      console.log(`${r.name.padEnd(6, '　')}      ${cell(false)} |      ${cell(true)}`);
+    }
   }
 }

@@ -38,7 +38,7 @@ const DIR_ANGLE: readonly number[] = DIRS.map(([q, r]) => Math.atan2(Math.sqrt(3
 /** 各种脉冲的颜色 */
 export const PULSE_COL: Readonly<Record<PulseKind, Vec3>> = { pulse: [0.75, 1.5, 0.45], beam: [1.9, 1.5, 0.45], wall: [1.9, 0.7, 0.3], link: [0.5, 1.3, 2.0], blood: [1.9, 0.25, 0.25], royal: [2.0, 1.75, 1.1] };
 
-export type View = 'build' | 'ritual' | 'battle' | 'scout';
+export type View = 'build' | 'ritual' | 'muster' | 'battle' | 'scout';
 
 interface HexView {
   tile: Instance | null;
@@ -125,6 +125,8 @@ export class World {
   private rival = 1;
   private readonly goal = { target: [0, 0, 0.3] as Vec3, pitch: 0.94, yaw: 0, distance: 26 };
   private battleDistance = 32;
+  /** 机位跟得多快（出营列阵时跟着倍速走，快进的时候镜头也得到位） */
+  camRate = 1;
   private aspectFit = 1;
   private battleTick = -1;
   private warmQueue: UnitLook[] = [];
@@ -474,6 +476,13 @@ export class World {
       g.yaw = 0;
       g.distance = view === 'ritual' ? 22.5 : 26;
       this.shadowBox(0, 0, 7.5);
+    } else if (view === 'muster') {
+      // 出营：机位还留在自己岛上，往战场那一侧偏一点、压低一点，看各座兵营往外出兵
+      g.target = [dx * 3.4, 0, dz * 3.4 + 0.35];
+      g.pitch = (45 * Math.PI) / 180;
+      g.yaw = 0;
+      g.distance = 25;
+      this.shadowBox(dx * 3.4, dz * 3.4, 12);
     } else if (view === 'scout') {
       const [cx, cz] = this.rivalCenter(rival);
       g.target = [cx, 0, cz + 0.35];
@@ -569,6 +578,19 @@ export class World {
         seen.add(k);
         this.warmQueue.push(v);
       }
+    }
+  }
+
+  /** 两军列好了阵的那一下：两边阵前各扬一把自己帝国颜色的尘、亮一下（号声由外壳放） */
+  standoff(b: Battle): void {
+    for (const side of [0, 1] as const) {
+      let x = 0, z = 0, n = 0;
+      for (const u of b.units) if (u.side === side) { x += u.x; z += u.z; n++; }
+      if (n === 0) continue;
+      const [wx, wz] = this.fieldToWorld(this.rival, x / n + (side === 0 ? 2.2 : -2.2), z / n);
+      const c = PAL[b.sides[side].empire].glow;
+      this.r.particles.burst({ position: [wx, 0.2, wz], count: 46, speed: [1.5, 5], life: [0.5, 1.1], size: [0.05, 0.14], spread: 1.3, radius: 2.6, color: [c[0] * 2, c[1] * 2, c[2] * 2, 1], colorEnd: [c[0], c[1], c[2], 0], gravity: 3, drag: 1.4, additive: 1, shape: 'spark', stretch: 0.02, priority: 1 });
+      this.r.lights.flash({ position: [wx, 2, wz], color: [c[0] * 2, c[1] * 2, c[2] * 2], intensity: 3, radius: 9, life: 0.5 });
     }
   }
 
@@ -694,7 +716,8 @@ export class World {
 
   /**
    * 每帧：把兵和弹丸摆到位。alpha = 内核的两步之间走到哪了。
-   * muster < 1 = 出营列阵走到哪了（0 = 刚开始）：每个兵从它那座兵营出来，跑到开战时的阵位上——只是画面，内核的仗还没开始走。
+   * muster < 1 = 出营走到哪了（0 = 刚开始）：每个兵从它那座兵营出来，跑到开战时的阵位上——只是画面，内核的仗还没开始走。
+   * muster = 1 而仗还没开始走 = 列好了阵站着（两军对峙的那半秒）。
    */
   drawBattle(b: Battle, alpha: number, muster = 1): void {
     const k = this.rival;
@@ -749,16 +772,19 @@ export class World {
       let ry = -(base + u.face);
       const st = b.sides[u.side];
       if (muster < 1) {
-        // 出营：从自己那座兵营出来（一队里错开一点先后），跑到阵位；刚出门的时候从小长到大
-        const p = Math.max(0, Math.min(1, (muster - v.seed * 0.28) / 0.72));
+        // 出营：从自己那座兵营出来（一座兵营一座兵营地错开，一队里再错开一点），跑到阵位；刚出门的时候从小长到大
+        const p = Math.max(0, Math.min(1, (muster - 0.2 * ((u.squad * 0.37) % 1) - 0.08 * v.seed) / 0.72));
         v.inst.visible = p > 0;
         if (p <= 0) continue;
         const from = this.hexWorld(u.side, st.squads[u.squad]?.from ?? 0);
+        // 一座兵营出来的兵不从同一个点冒出来：在那一格里散开一点，人多的时候看得出是一群人
+        const ang = v.seed * 6.2832 * 7, rad = 0.62 * Math.sqrt((v.seed * 13.37) % 1);
+        const fx0 = from[0] + Math.cos(ang) * rad, fz0 = from[2] + Math.sin(ang) * rad;
         const e = p * p * (3 - 2 * p);
         const tx = wx, tz = wz;
-        wx = from[0] + (tx - from[0]) * e;
-        wz = from[2] + (tz - from[2]) * e;
-        if (p < 0.98) ry = -Math.atan2(tz - from[2], tx - from[0]);
+        wx = fx0 + (tx - fx0) * e;
+        wz = fz0 + (tz - fz0) * e;
+        if (p < 0.98) ry = -Math.atan2(tz - fz0, tx - fx0);
         s *= Math.min(1, 0.35 + p * 4);
         y = u.kind === 'serpent' ? 0.25 * s : Math.abs(Math.sin(p * (u.kind === 'jaguar' ? 22 : 15) + v.seed * 6.28)) * 0.08 * s * (p < 0.98 ? 1 : 0);
         v.inst.flash = st.squads[u.squad]?.surge === true ? 0.3 : 0;
@@ -848,7 +874,7 @@ export class World {
       this.mesh(`unit|${unitKey(w)}`, () => unitGeo(w));
     }
     this.aspectFit = Math.max(1, 16 / 9 / Math.max(0.5, aspect));
-    this.applyCamera(1 - Math.exp(-dt * 5.5));
+    this.applyCamera(1 - Math.exp(-dt * 5.5 * this.camRate));
     // 建筑的弹一下
     for (const v of this.player.hexes) {
       if (v.pop > 0) {

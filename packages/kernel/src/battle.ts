@@ -902,6 +902,13 @@ export function stepBattle(b: Battle): void {
   }
 }
 
+/** 这一边现在还剩多少血：相对它开战时的总血量（0–1；援军、复生、召出来的也算，封顶 1）。战果分级看的就是打完那一刻的这个数 */
+export function sideLeft(b: Battle, side: 0 | 1): number {
+  let hp = 0;
+  for (const u of b.units) if (u.side === side && u.alive) hp += u.hp;
+  return Math.max(0, Math.min(1, hp / b.sides[side].hp0));
+}
+
 /** 把一场仗一口气算完（模拟用）。act 每步调用一次，机器人在里面放神迹 */
 export function runBattle(b: Battle, act?: (b: Battle) => void): Battle {
   while (!b.over) {

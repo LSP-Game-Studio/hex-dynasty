@@ -154,10 +154,10 @@ export interface DifficultyDef {
   arrange: number;
 }
 export const DIFFICULTY: readonly DifficultyDef[] = [
-  { name: '标准', tip: '给第一次上手的人：对手起手少、头几年长得慢', head: 3, perYear: 3.4, pace: [0.9, 1.0, 1.05, 1.1, 1.1, 1.15, 1.15, 1.05, 0.85, 0.6, 0.4, 0.3, 0.25, 0.25], skill: 0.6, stat: 1.0, oracle: 0.9, arrange: 0 },
-  { name: '神王', tip: '对手起手多、长得快，每年还会把自己的岛重排几步', head: 4.5, perYear: 4.0, pace: [1.3, 1.3, 1.3, 1.35, 1.5, 1.65, 1.8, 1.9, 2.0, 2.1, 2.2, 2.3, 2.3, 2.3], skill: 0.95, stat: 1.08, oracle: 1.0, arrange: 2 },
-  { name: '神王·贰', tip: '对手每张牌都挑最好的格子，兵更硬', head: 5, perYear: 3.9, pace: [1.3, 1.3, 1.3, 1.35, 1.5, 1.65, 1.8, 1.9, 2.0, 2.1, 2.2, 2.3, 2.3, 2.3], skill: 1.0, stat: 1.1, oracle: 1.0, arrange: 3 },
-  { name: '神王·叁', tip: '满过载的诸神阵型', head: 5.5, perYear: 4.2, pace: [1.3, 1.3, 1.3, 1.35, 1.5, 1.65, 1.8, 1.9, 2.0, 2.1, 2.2, 2.3, 2.3, 2.3], skill: 1.0, stat: 1.22, oracle: 1.1, arrange: 4 },
+  { name: '标准', tip: '给第一次上手的人：对手起手少、头几年长得慢', head: 3, perYear: 3.95, pace: [0.9, 1.0, 1.05, 1.1, 1.1, 1.15, 1.15, 1.05, 0.85, 0.6, 0.4, 0.3, 0.25, 0.25], skill: 0.6, stat: 1.0, oracle: 0.9, arrange: 0 },
+  { name: '神王', tip: '对手起手多、长得快，每年还会把自己的岛重排几步', head: 4.5, perYear: 4.0, pace: [1.3, 1.3, 1.3, 1.35, 1.5, 1.65, 1.8, 1.9, 2.0, 2.1, 2.2, 2.3, 2.3, 2.3], skill: 0.95, stat: 1.14, oracle: 1.0, arrange: 2 },
+  { name: '神王·贰', tip: '对手每张牌都挑最好的格子，兵更硬', head: 5, perYear: 3.9, pace: [1.3, 1.3, 1.3, 1.35, 1.5, 1.65, 1.8, 1.9, 2.0, 2.1, 2.2, 2.3, 2.3, 2.3], skill: 1.0, stat: 1.16, oracle: 1.0, arrange: 3 },
+  { name: '神王·叁', tip: '满过载的诸神阵型', head: 5.5, perYear: 4.2, pace: [1.3, 1.3, 1.3, 1.35, 1.5, 1.65, 1.8, 1.9, 2.0, 2.1, 2.2, 2.3, 2.3, 2.3], skill: 1.0, stat: 1.28, oracle: 1.1, arrange: 4 },
 ];
 
 /** 升星：一级、二级、三级的产出倍数 */
@@ -185,9 +185,25 @@ export const TUNE = {
   deckWeight: { farm: 2.2, bronze: 1.6, barracks: 3, tower: 1.6, altar: 1.3, market: 1.6 } as Record<string, number>,
   empireWeight: 1.25,
   /** 在场入池：缴获来的别国专属牌摆在岛上、还没到三级，它就进自己的抽牌 / 换牌堆，权重这么多（本国专属牌的一半） */
-  lootPoolWeight: 0.625,
+  lootPoolWeight: 1.25,
   /** 战利品里那张败者的专属牌带几级：到了这两年（含）起分别是二级、三级 */
   lootLevelAt: [5, 9],
+  /**
+   * 战果分级（只动战利品和抚恤，墙和心照旧一场一道、一颗）。看打完那一刻赢的一方还剩多少血（相对它开战时的总血量）：
+   * 赢的时候己方剩 gradeCrush 以上是大胜，gradeNarrow 以下是险胜；输的时候对手只剩 gradeNear 以下是惜败。
+   */
+  gradeCrush: 0.6,
+  gradeNarrow: 0.25,
+  gradeNear: 0.1,
+  /**
+   * 大胜的战利品好在哪：pick = 败者的四张专属牌随你挑一张；extra = 多一张它的专属牌可选（年初一并预告）；level = 预告的那张高一级。
+   * 定的是 pick（三种各量过，见设计文档）。
+   */
+  crushSpoil: 'pick' as 'pick' | 'extra' | 'level',
+  /** 惜败的抚恤是平常的这么多倍 */
+  nearLossGold: 1.6,
+  /** 没被你打的两个对手每年互相打一场：输的那个这一年少长这么多张牌（0 = 关掉） */
+  skirmishLoss: 1,
 
   // ── 产出 ──
   capitalGold: 12,
@@ -230,6 +246,11 @@ export const TUNE = {
   starPower: [1.1, 1.3, 1.5],
   /** 一座建筑的充能（收到的脉冲威力之和）封顶 */
   chargeCap: 5,
+  /**
+   * 配方成了的奖励：配方的主角那座建筑（牌子挂着的那一座）的产出乘这么多——大约是白升一级（一级升二级是 ×1.6）。
+   * 一座建筑只吃一份。量出来不给这一份的话，多数配方还不如把别国那张牌的位置拿来多摆一座校场（见设计文档的配方表）。
+   */
+  recipeBoost: 1.6,
   /** 过载：出兵的建筑一次仪式里被点到这么多次以上，它出的兵血量、伤害乘 surge */
   surgeActs: 3,
   surge: 1.2,

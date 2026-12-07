@@ -7,9 +7,9 @@ import { ARCS, HEX_COUNT, buildable, cardsIn, clearHex, cloneBoard, generateBoar
 import type { Board } from './board';
 import { evaluate, rankOf, tierOf } from './rules';
 import type { Eval } from './rules';
-import { createBattle } from './battle';
+import { createBattle, runBattle, sideLeft } from './battle';
 import type { Battle } from './battle';
-import { aimHex, applyPlace, drawCard, giftRival, growRival, rivalRank, rivalTier, rotChoices } from './ai';
+import { BALANCED, aimHex, applyPlace, bestPlacement, bestSwap, drawCard, giftRival, growRival, rivalRank, rivalTier, rotChoices } from './ai';
 import type { Rival } from './ai';
 import { createRng, rngInt } from './rng';
 import type { Rng } from './rng';
@@ -21,8 +21,15 @@ export interface Card {
   /** 这张牌自己带几级（缺省一级）：中后期的战利品带二级、三级 */
   level?: number;
 }
+/** 战果分级：大胜 / 胜 / 险胜，惜败 / 败 */
+export type Grade = 'crush' | 'win' | 'narrow' | 'near' | 'loss';
 export interface Report {
   won: boolean;
+  grade: Grade;
+  /** 打完那一刻赢的一方还剩多少血（相对它开战时的总血量，0–1）：赢了是己方的，输了是对手的 */
+  left: number;
+  /** 两边还站着几个：[己方, 对手] */
+  standing: [number, number];
   rival: number;
   conquered: boolean;
   gold: number;
@@ -59,6 +66,8 @@ export interface Run {
   phase: 'build' | 'battle' | 'loot' | 'won' | 'lost';
   loot: Card[] | null;
   last: Report | null;
+  /** 上一年没被你打的两个对手互相打了一场：谁赢了谁（rivals 的下标）。null = 没打（只剩一个对手、或者你输的那一年） */
+  news?: { winner: number; loser: number } | null;
 }
 
 export const WINS_NEEDED = 3 * TUNE.walls;
@@ -80,12 +89,12 @@ const clampDiff = (d: number): number => Math.max(0, Math.min(DIFFICULTY.length 
  */
 export function createRun(seed: number, empire: Empire, diff = 0, draft = false): Run {
   const r = createRng(seed);
-  const board = generateBoard(r);
+  const board = generateBoard(r, empire);
   // 开局王令对着那座校场
   aimHex(board, empire, 1, 0);
   const d = DIFFICULTY[clampDiff(diff)]!;
   const rivals: Rival[] = EMPIRES.filter((e) => e !== empire).map((e) => {
-    const rv: Rival = { empire: e, board: generateBoard(r), oracle: 0, walls: TUNE.walls, bank: 0 };
+    const rv: Rival = { empire: e, board: generateBoard(r, e), oracle: 0, walls: TUNE.walls, bank: 0 };
     // 和玩家一样不用赌抽不抽得到祭坛：开局就有一座
     giftRival(rv, 'altar', LAST_YEAR);
     growRival(rv, d, d.head, r, LAST_YEAR);
@@ -97,8 +106,9 @@ export function createRun(seed: number, empire: Empire, diff = 0, draft = false)
     v: 2, seed, s: r.s, empire, diff: clampDiff(diff), year: 1, wins: 0, losses: 0, hearts: TUNE.hearts,
     gold: 30, oracle: 0, board,
     hand: [{ type: def.start, loot: false }, { type: def.hand[0], loot: false }, { type: def.hand[1], loot: false }, { type: drawCard(r, empire), loot: false }],
-    redraws: 0, expands: 0, rivals, target: 0, phase: 'build', loot: null, last: null,
+    redraws: 0, expands: 0, rivals, target: 0, phase: 'build', loot: null, last: null, news: null,
   };
+  rollSpoils(run, r);
   if (draft) {
     const fourth = run.hand.pop()!.type;
     const offer: CardType[] = ['altar'];
@@ -172,6 +182,13 @@ export function previewPlace(run: Run, handIdx: number, hex: number, rot = 0): E
   undo();
   return ev;
 }
+/** 试放之后的岛（一份拷贝，不改 run）：配方走到哪了要看它 */
+export function boardAfterPlace(run: Run, handIdx: number, hex: number, rot = 0): Board | null {
+  if (!canPlace(run, handIdx, hex)) return null;
+  const b = cloneBoard(run.board);
+  applyPlace(b, run.hand[handIdx]!.type, hex, rot, run.hand[handIdx]!.level ?? 1);
+  return b;
+}
 /** 试放时各个朝向里战力最高的那个（新手不用自己转） */
 export function bestRotFor(run: Run, handIdx: number, hex: number): number {
   if (!canPlace(run, handIdx, hex)) return 0;
@@ -212,6 +229,66 @@ function drawOwn(run: Run, r: Rng): Card {
 /** 第 year 年的战利品里那张败者的专属牌带几级 */
 export function lootLevel(year: number): number {
   return year >= TUNE.lootLevelAt[1] ? 3 : year >= TUNE.lootLevelAt[0] ? 2 : 1;
+}
+/** 今年打赢之后缴获的那张牌带几级（战利品是过了年才发的，所以按下一年算） */
+export function spoilLevel(run: Run): number {
+  return lootLevel(run.year + 1);
+}
+/**
+ * 年初把每个还活着的对手"今年打赢它缴获哪一张"定下来、摆在明处：选打谁就是选拿哪张牌。
+ * spoil2 是大胜时多出来的那一张（crushSpoil = 'extra' 时才用得上；不管用不用都掷，随机数的走法不跟着设定变）。
+ */
+export function rollSpoils(run: Run, r: Rng): void {
+  for (const rv of run.rivals) {
+    if (rv.walls <= 0) { delete rv.spoil; delete rv.spoil2; continue; }
+    const ex = EMPIRE_CARDS[rv.empire];
+    const k = rngInt(r, ex.length);
+    rv.spoil = ex[k]!;
+    rv.spoil2 = ex[(k + 1 + rngInt(r, ex.length - 1)) % ex.length]!;
+  }
+}
+
+/** 缴获来的牌放到自己岛上哪里最好、放下去之后这座岛是什么样 */
+export interface SpoilPlan {
+  type: CardType;
+  level: number;
+  hex: number;
+  rot: number;
+  /** 岛满了：要拆掉 hex 上原来那一座换上它（原来那一座是什么） */
+  replaces: CardType | null;
+  after: Eval;
+  /** 放下去之后的岛（一份拷贝） */
+  board: Board;
+}
+/** 打赢第 i 个对手缴获的那张牌，照现在这座岛看放哪里最值（不改 run）。没有牌可缴、或者放哪都不涨分，返回 null */
+export function spoilPlan(run: Run, i: number): SpoilPlan | null {
+  const rv = run.rivals[i];
+  if (rv === undefined || rv.walls <= 0 || rv.spoil === undefined) return null;
+  return planCard(run, rv.spoil, spoilLevel(run));
+}
+/** 一张牌（type，带 level 级）照现在这座岛看放哪里最值：有地方就放，没地方就看拆哪一座换上它涨分最多 */
+export function planCard(run: Run, type: CardType, level = 1): SpoilPlan | null {
+  const rank = playerRank(run), yl = yearsLeft(run);
+  const w = playerTier(run) >= 3 ? { ...BALANCED, oracle: 0 } : BALANCED;
+  const board = run.board;
+  const p = bestPlacement(board, run.empire, rank, type, w, yl, level);
+  if (p !== null) {
+    const undo = applyPlace(board, type, p.hex, p.rot, level);
+    const after = evaluate(board, run.empire, rank);
+    const copy = cloneBoard(board);
+    undo();
+    return { type, level, hex: p.hex, rot: p.rot, replaces: null, after, board: copy };
+  }
+  const s = bestSwap(board, run.empire, rank, type, w, yl, level);
+  if (s === null) return null;
+  const h = board.hexes[s.hex]!;
+  const keep = { ...h };
+  clearHex(h);
+  applyPlace(board, type, s.hex, s.rot, level);
+  const after = evaluate(board, run.empire, rank);
+  const copy = cloneBoard(board);
+  Object.assign(h, keep);
+  return { type, level, hex: s.hex, rot: s.rot, replaces: keep.card, after, board: copy };
 }
 
 export function redrawPrice(n: number): number {
@@ -316,6 +393,17 @@ export function previewDrop(run: Run, from: number, to: number, aim = true): Eva
   run.gold = gold;
   return ev;
 }
+/** 试拖之后的岛（一份拷贝，不改 run） */
+export function boardAfterDrop(run: Run, from: number, to: number, aim = true): Board | null {
+  if (dropKind(run, from, to) === null) return null;
+  const board = run.board, gold = run.gold;
+  run.board = cloneBoard(board);
+  drop(run, from, to, aim);
+  const out = run.board;
+  run.board = board;
+  run.gold = gold;
+  return out;
+}
 /** 拆得了吗：自己岛上除了王城的任何一座建筑 */
 export function canDemolish(run: Run, hex: number): boolean {
   const h = run.board.hexes[hex];
@@ -396,6 +484,9 @@ export function endBattle(run: Run, b: Battle): Report {
   const pe = evalPlayer(run);
   const bounty = Math.round(b.sides[0].bounty);
   let gold = pe.gold + bounty, oracle = pe.oracle, conquered = false;
+  // 战果分级：看打完那一刻赢的一方还剩多少血。只动战利品和抚恤，墙和心照旧
+  const left = sideLeft(b, won ? 0 : 1);
+  const grade: Grade = won ? (left >= TUNE.gradeCrush ? 'crush' : left <= TUNE.gradeNarrow ? 'narrow' : 'win') : left <= TUNE.gradeNear ? 'near' : 'loss';
   if (won) {
     run.wins++;
     rv.walls--;
@@ -405,14 +496,15 @@ export function endBattle(run: Run, b: Battle): Report {
   } else {
     run.losses++;
     run.hearts--;
-    gold += TUNE.loseGold + TUNE.loseGoldPerYear * run.year;
+    gold += Math.round((TUNE.loseGold + TUNE.loseGoldPerYear * run.year) * (grade === 'near' ? TUNE.nearLossGold : 1));
   }
   const before = playerTier(run);
   run.gold += gold;
   run.oracle += oracle;
   const after = playerTier(run);
-  const rep: Report = { won, rival: run.target, conquered, gold, oracle, bounty, seconds: b.t, lowShare: b.lowShare, ascended: after > before ? after : 0 };
+  const rep: Report = { won, grade, left, standing: [b.sides[0].alive, b.sides[1].alive], rival: run.target, conquered, gold, oracle, bounty, seconds: b.t, lowShare: b.lowShare, ascended: after > before ? after : 0 };
   run.last = rep;
+  run.news = null;
   if (run.hearts <= 0) { run.phase = 'lost'; return rep; }
   if (run.wins >= WINS_NEEDED) { run.phase = 'won'; return rep; }
   // 过一年
@@ -422,19 +514,49 @@ export function endBattle(run: Run, b: Battle): Report {
   const d = DIFFICULTY[run.diff]!;
   const pace = d.pace[Math.min(d.pace.length, run.year) - 1]!;
   // 打输的这一年对手原地庆功、不长：输一场换来一年的喘息
-  if (won) for (const x of run.rivals) if (x.walls > 0) growRival(x, d, d.perYear * pace + (x === rv ? TUNE.rivalRally : 0), r, yearsLeft(run));
+  if (won) {
+    // 没被你打的那两个对手这一年互相打了一场（真的按同一套规矩打）：输的那个少长一张牌。墙不动
+    const loser = skirmish(run, r);
+    for (const x of run.rivals) if (x.walls > 0) growRival(x, d, Math.max(0, d.perYear * pace + (x === rv ? TUNE.rivalRally : 0) - (x === loser ? TUNE.skirmishLoss : 0)), r, yearsLeft(run));
+  }
   for (let i = 0; i < TUNE.drawPerYear && run.hand.length < TUNE.handCap; i++) run.hand.push(drawOwn(run, r));
   if (won) {
-    // 三选一：败者的一张专属牌（中后期带二级、三级：拿来就顶得上旧建筑）+ 两张普通牌
+    // 战利品：败者年初就预告了的那张专属牌（中后期带二级、三级：拿来就顶得上旧建筑）+ 两张普通牌；大胜的更好
     const ex = EMPIRE_CARDS[rv.empire];
     const a = drawCard(r, run.empire), c = drawCard(r, run.empire);
     const lv = lootLevel(run.year);
-    run.loot = [{ type: ex[rngInt(r, ex.length)]!, loot: true, ...(lv > 1 ? { level: lv } : {}) }, { type: a, loot: false }, { type: c === a ? 'barracks' : c, loot: false }];
+    const spoil = (type: CardType, level = lv): Card => ({ type, loot: true, ...(level > 1 ? { level } : {}) });
+    const main = rv.spoil ?? ex[0]!;
+    const commons: Card[] = [{ type: a, loot: false }, { type: c === a ? 'barracks' : c, loot: false }];
+    const crush = grade === 'crush';
+    run.loot = crush && TUNE.crushSpoil === 'pick' ? [spoil(main), ...ex.filter((x) => x !== main).map((x) => spoil(x)), ...commons]
+      : crush && TUNE.crushSpoil === 'extra' && rv.spoil2 !== undefined ? [spoil(main), spoil(rv.spoil2), ...commons]
+      : crush && TUNE.crushSpoil === 'level' ? [spoil(main, Math.min(MAX_LEVEL, lv + 1)), ...commons]
+      : [spoil(main), ...commons];
     run.phase = 'loot';
   } else run.phase = 'build';
+  // 新的一年：每个还活着的对手今年掉哪张牌，现在就定下来
+  rollSpoils(run, r);
   keep(run, r);
   if (!rivalAlive(run, run.target)) run.target = weakestRival(run);
   return rep;
+}
+
+/**
+ * 没被玩家打的两个对手互相打一场（各自的岛、各自的神格，和玩家的仗是同一个 createBattle）。返回输的那一个；
+ * 凑不齐两个（已经征服了一个、或者关掉了）返回 null。结果记在 run.news 里给界面报一行。
+ */
+function skirmish(run: Run, r: Rng): Rival | null {
+  if (TUNE.skirmishLoss <= 0) return null;
+  const idx = run.rivals.map((_, i) => i).filter((i) => i !== run.target && run.rivals[i]!.walls > 0);
+  if (idx.length !== 2) return null;
+  const [a, b] = idx as [number, number];
+  const stat = DIFFICULTY[run.diff]!.stat;
+  const spec = (i: number): { ev: Eval; empire: Empire; tier: number; stat: number } => ({ ev: evalRival(run, i), empire: run.rivals[i]!.empire, tier: rivalRank(run.rivals[i]!), stat });
+  const fight = runBattle(createBattle(spec(a), spec(b), rngInt(r, 0x7fffffff), { autoPlayer: true }));
+  const winner = fight.winner === 0 ? a : b, loser = fight.winner === 0 ? b : a;
+  run.news = { winner, loser };
+  return run.rivals[loser]!;
 }
 
 /** 眼下这个三选一是不是开局的那一个（还没打过仗） */

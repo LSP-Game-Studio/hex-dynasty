@@ -8,6 +8,7 @@ import type { Board } from './board';
 import { runCascade } from './cascade';
 import type { Cascade } from './cascade';
 import { CARD } from './content';
+import { RECIPES, RECIPE_NEEDS } from './recipes';
 
 export type UnitKind = 'guard' | 'line' | 'terracotta' | 'jaguar' | 'hoplite' | 'anubis' | 'sphinx' | 'serpent' | 'colossus' | 'hydra';
 export const GIANT_KINDS: readonly UnitKind[] = ['sphinx', 'serpent', 'colossus', 'hydra'];
@@ -74,6 +75,8 @@ export interface HexStats {
   givesStrength: number;
   /** 血祭坛从这座兵营抽走了几个兵 */
   taken: number;
+  /** 这座建筑是一套成了的配方的主角：产出乘 recipeBoost */
+  boost: boolean;
 }
 export interface Eval {
   cascade: Cascade;
@@ -95,6 +98,8 @@ export interface Eval {
   /** 折成"多少个凡人步兵"的战力（已含神格阶） */
   power: number;
   units: number;
+  /** 这座岛上成了的配方（key） */
+  recipes: string[];
 }
 
 const MUTATOR: Partial<Record<CardType, Trait>> = { bronze: 'bronze', pyramid: 'sun', tomb: 'bandage', obsidian: 'obsidian', thunder: 'thunder' };
@@ -130,7 +135,7 @@ export function evaluate(board: Board, owner: Empire, tier = 1): Eval {
   const T = TUNE;
   const cas = runCascade(board, Math.floor(tier));
   const stats: (HexStats | null)[] = [];
-  const ev: Eval = { cascade: cas, stats, gold: 0, oracle: 0, squads: [], towers: [], pyramids: [], bolts: [], calendars: [], altars: [], triggers: new Array<Trigger | null>(HEX_COUNT).fill(null), miracleRate: 1, bountyCap: 0, power: 0, units: 0 };
+  const ev: Eval = { cascade: cas, stats, gold: 0, oracle: 0, squads: [], towers: [], pyramids: [], bolts: [], calendars: [], altars: [], triggers: new Array<Trigger | null>(HEX_COUNT).fill(null), miracleRate: 1, bountyCap: 0, power: 0, units: 0, recipes: [] };
   const at = (i: number): CardType | null => cardAt(board, i);
   const lv = (i: number): number => LV[Math.max(1, Math.min(3, board.hexes[i]!.level)) - 1]!;
   const high = (i: number): boolean => board.hexes[i]!.terrain === 'mountain';
@@ -140,7 +145,7 @@ export function evaluate(board: Board, owner: Empire, tier = 1): Eval {
     const c = at(i);
     if (c === null) { stats.push(null); continue; }
     const h = board.hexes[i]!;
-    const st: HexStats = { gold: 0, oracle: 0, squad: -1, tower: -1, pyramid: -1, bolt: -1, traits: null, gives: MUTATOR[c] ?? null, givesStrength: 0, taken: 0 };
+    const st: HexStats = { gold: 0, oracle: 0, squad: -1, tower: -1, pyramid: -1, bolt: -1, traits: null, gives: MUTATOR[c] ?? null, givesStrength: 0, taken: 0, boost: false };
     if (c === 'bronze') st.givesStrength = lv(i) * (h.terrain === 'ore' || h.terrain === 'volcano' ? T.bronzeTerrain : 1) * (1 + T.bronzeCharge * cas.charge[i]!);
     else if (c === 'pyramid') st.givesStrength = lv(i);
     else if (c === 'tomb') st.givesStrength = T.bandageHp[h.level - 1]!;
@@ -163,6 +168,25 @@ export function evaluate(board: Board, owner: Empire, tier = 1): Eval {
     for (const [tower, to] of cas.links) if (to === i) eat(tower);
     return t;
   };
+
+  // 每格吃到的词条先定下来，再看哪几套配方成了：成了的配方，主角那座建筑的产出多一截（一座只吃一份）
+  for (let i = 0; i < HEX_COUNT; i++) {
+    const c = at(i);
+    const st = stats[i];
+    if (c === null || st == null) continue;
+    const tr = takesTraits(c) ? traitsOf(i) : null;
+    if (tr !== null && !isTroop(c)) tr.bandage = 0;
+    st.traits = tr;
+  }
+  const present = new Set<CardType>();
+  for (let i = 1; i < HEX_COUNT; i++) { const c = at(i); if (c !== null) present.add(c); }
+  RECIPES.forEach((r, k) => {
+    if (!RECIPE_NEEDS[k]!.every((c) => present.has(c))) return;
+    const who = r.done(board, owner, ev);
+    if (who.length === 0) return;
+    ev.recipes.push(r.key);
+    for (const i of who) stats[i]!.boost = true;
+  });
 
   // 血祭坛：邻格农庄的收成、邻格兵营三成的兵
   const taken = new Array<number>(HEX_COUNT).fill(1);
@@ -190,12 +214,10 @@ export function evaluate(board: Board, owner: Empire, tier = 1): Eval {
     const st = stats[i];
     if (c === null || st == null) continue;
     const h = board.hexes[i]!;
-    const L = lv(i);
+    const L = lv(i) * (st.boost ? T.recipeBoost : 1);
     const ch = cas.charge[i]!;
     const acts = cas.acts[i]!;
-    const tr = takesTraits(c) ? traitsOf(i) : null;
-    if (tr !== null && !isTroop(c)) tr.bandage = 0;
-    st.traits = tr;
+    const tr = st.traits;
     const armorOf = (base: number): number => (tr === null ? base : Math.min(0.75, 1 - (1 - base) * (1 / (1 + T.bronzeArmor * tr.bronze))));
     const dmgOf = (base: number): number => base * (tr === null ? 1 : 1 + T.bronzeDmg * tr.bronze);
     const none = tr ?? { ...NO_TRAITS };
@@ -263,8 +285,8 @@ export function evaluate(board: Board, owner: Empire, tier = 1): Eval {
         break;
       }
       case 'bloodaltar': {
-        // 两条羽蛇分一份祭品：各自弱一些
-        const k = (1 + T.serpentOffering * Math.sqrt(offerings[i]!)) * (1 + T.serpentCharge * Math.max(0, ch - 1)) * (acts >= 2 ? T.serpentTwin : 1);
+        // 两条羽蛇分一份祭品：各自弱一些。"双羽蛇"这套配方成了（星环塔隔空传进来）的话不用分：两条都是整条的
+        const k = (1 + T.serpentOffering * Math.sqrt(offerings[i]!)) * (1 + T.serpentCharge * Math.max(0, ch - 1)) * (acts >= 2 && !st.boost ? T.serpentTwin : 1);
         st.squad = addSquad(i, { kind: 'serpent', count: acts >= 2 ? 2 : 1, hp: T.giantHp * 0.78 * L * k, dmg: dmgOf(T.giantDmg * 0.82 * Math.sqrt(L) * k), rate: 1, armor: armorOf(0), shield: 0, traits: none, opener: 0 });
         break;
       }

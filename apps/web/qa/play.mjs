@@ -3,8 +3,11 @@
 //   B 建造：指着空地看预览（⚡ 连锁 +N、头顶的小牌子）→ 放牌 → 有朝向的牌先转再放、放下再转 → 扩地
 //           → 两座同名同级的拖到一起合并 → 拖到空地搬走、拖到别的建筑上互换（不花钱，拖着就有预览）→ 同名牌叠上去（头顶冒 ⬆；二级上先攒半级 ★★◐，再一张才到三级）→ 花钱升级
 //           → 拆除（点两次才真拆、Esc 取消、王城拆不了、拆完那一格能再放牌、头顶的 ⚡ 当场跟着变）→ 换牌（越换越贵）、卖牌 → 换对手、侦察
-//   C 开战：战前连锁演一两秒 → 出营列阵一秒半 → 战场；点战场放神迹、倍速；输一场（掉一颗心、对手不长）；赢一场（拆一道墙、战利品三选一）
-//   D 存档：建造阶段刷新页面，接着上一局；旧版本的存档不认
+//           → 右上每个对手今年掉哪张牌（年初就定了）；鼠标指着一个对手，岛上演出缴获那张牌放哪、会怎样
+//   C 开战：战前连锁演一两秒 → 出营列阵三拍（出营、进场、两军列阵）→ 战场；点战场放神迹、倍速；
+//           输一场（掉一颗心、对手不长）；大胜一场（拆一道墙，败者的四张专属牌随你挑，头一张是年初预告的那张）；险胜、惜败各一场（战报写着哪一档）
+//   D 存档：建造阶段刷新页面，接着上一局；上一版的存档（没有预告）接着玩；再旧的不认
+//   I 配方册：凑到一半挂牌子、手里补得上缺口的牌有标记、试放时预览说"成了"、放下去主角那座建筑多一截；B 翻配方册
 //   E 四个帝国的神迹各放一次
 //   F 五套招牌连锁：摆好的阵型，核对脉冲、词条、召出来的东西，各截仪式和开战两张
 //   G 结局：只差最后一仗的局，打赢 → 天下一统、解锁下一档难度
@@ -31,6 +34,43 @@ const toBattle = async () => {
 const finish = async (how) => {
   await q.cheat(how);
   await q.waitFor(() => window.__game.state().screen === 'report', 30000);
+};
+/** 摆一个指定的结局：赢的一方每个兵剩 share 的血，输的一方一碰就倒、伤不了人（连岛上的支援也撤掉） */
+const finishWith = async (winner, share) => {
+  await q.page.evaluate((w, sh) => {
+    const b = window.__game.battle();
+    for (const u of b.units) {
+      if (u.side === w) u.hp = u.maxHp * sh;
+      else { u.hp = 0.001; u.dmg = 0; u.revive = 0; u.shield = 0; }
+    }
+    const lose = b.sides[1 - w];
+    lose.towers = []; lose.pyramids = []; lose.bolts = []; lose.calendars = []; lose.miracle = -1e9;
+  }, winner, share);
+  await q.waitFor(() => window.__game.state().screen === 'report', 40000);
+};
+/** 战场上的兵有几成落在画面中间那一块（左右各留一成、上下各留 12%） */
+const centralShare = () => q.page.evaluate(() => {
+  const g = window.__game, b = g.battle();
+  let n = 0, inside = 0;
+  for (const u of b.units) {
+    const p = g.fieldScreen(u.x, u.z);
+    n++;
+    if (p.x > 0.1 * innerWidth && p.x < 0.9 * innerWidth && p.y > 0.12 * innerHeight && p.y < 0.88 * innerHeight) inside++;
+  }
+  return n === 0 ? 0 : inside / n;
+});
+/** 等出营列阵的三拍，各截一张；返回"两军列阵"那一拍里兵在画面中间的比例 */
+const musterBeats = async (tag) => {
+  let share = 0;
+  for (const beat of [1, 2, 3]) {
+    await q.waitFor((k) => window.__game.state().musterBeat === k, 20000, beat);
+    await sleep(beat === 3 ? 260 : 420);
+    const m = await st();
+    q.check(`${tag}出营列阵第 ${beat} 拍：${['出营（机位留在自己岛上）', '进场（镜头摇到战场）', '两军列阵（站定对峙）'][beat - 1]}，还没开打`, m.screen === 'ritual' && m.musterBeat === beat && m.battle.t === 0 && (await q.page.evaluate(() => window.__game.perf().units)) > 0, `beat ${m.musterBeat}`);
+    if (beat === 3) share = await centralShare();
+    await shot(`${tag}muster-${beat}`);
+  }
+  return share;
 };
 
 try {
@@ -283,6 +323,26 @@ try {
   await q.click('btn-sell', 300);
   s = await st();
   q.check('卖牌：少一张、多几个金币', s.run.hand.length === 2 && s.run.gold > g2);
+  // 年初预告：三个对手今年各掉哪张专属牌，写在各自那一行；今年要打的那个的牌，岛上标着缴获之后放哪
+  await q.page.mouse.move(40, 600);
+  await sleep(200);
+  s = await st();
+  q.check('三个对手今年各掉哪张牌都写着，是它自己的专属牌', s.spoils.every((x, i) => x !== null && x.type === s.run.rivals[i].spoil) && (await probe('spoil-0')) !== null && (await probe('spoil-1')) !== null && (await probe('spoil-2')) !== null && (await probe(`spoil-plan-${s.run.target}`)) !== null, JSON.stringify(s.run.rivals.map((r) => r.spoil)));
+  const mark = s.spoils[s.run.target];
+  q.check('今年要打的那个对手的牌：岛上标着缴获之后放哪一格', mark.hex < 0 || (s.chips.some((c) => c.hex === mark.hex && c.spoil) && (await probe(`spoil-at-${mark.hex}`)) !== null), JSON.stringify(mark));
+  // 鼠标指着另一个对手：岛上直接演出"缴获它那张牌放在哪、连锁和战力怎么变"
+  const peek = (s.run.target + 2) % 3;
+  const row = await probe(`rival-${peek}`);
+  await q.page.mouse.move(row.x + 30, row.y + 14);
+  await sleep(350);
+  s = await st();
+  const plan = s.spoils[peek];
+  q.check('指着一个对手：预览的是缴获它那张牌，落在算出来最值的那一格，数和那一行写的一样', s.spoilHover === peek && s.preview !== null && s.preview.spoil !== null && s.preview.spoil.rival === peek && s.preview.spoil.type === s.run.rivals[peek].spoil && s.preview.hex === plan.hex && Math.abs(s.preview.dPower - plan.dPower) < 1e-6 && (await probe('preview-title')) !== null, JSON.stringify(s.preview));
+  await shot('07f-spoil-preview');
+  await q.page.mouse.move(40, 600);
+  await sleep(250);
+  s = await st();
+  q.check('鼠标挪开：预览收了', s.spoilHover === -1 && s.preview === null);
   // 换对手、侦察
   const other = (s.run.target + 1) % 3;
   await q.click(`rival-${other}`, 300);
@@ -302,15 +362,12 @@ try {
   q.check('开战：先进战前连锁', s.screen === 'ritual' && s.ritual !== null && s.ritual.total === totalActs && totalActs > 0, JSON.stringify(s.ritual));
   await sleep(500);
   await shot('09-ritual');
-  // 连锁演完：出营列阵（兵从各自的兵营跑到阵位，内核的仗还没开始走）
-  await q.waitFor(() => window.__game.state().mustering === true, 20000);
-  await sleep(500);
-  s = await st();
-  q.check('连锁演完先出营列阵：还没开打，标题换成「出营列阵」，画面上已经有兵了', s.screen === 'ritual' && s.mustering === true && s.battle.t === 0 && (await probe('ritual-title')) !== null && (await q.page.evaluate(() => window.__game.perf().units)) > 0);
-  await shot('09b-muster');
+  // 连锁演完：出营列阵，三拍（兵从各自的兵营出来、跑到阵位、两军站定——内核的仗还没开始走）
+  const share1 = await musterBeats('09-');
+  q.check('两军列阵那一拍：兵都在画面中间那一块里（不是从画面边上走进来）', share1 >= 0.8, `${Math.round(share1 * 100)}%`);
   await q.waitFor(() => window.__game.state().screen === 'battle', 20000);
   const ritualMs = Date.now() - t0;
-  q.check('连锁加列阵三四秒就开打', ritualMs > 2600 && ritualMs < 5200, `${ritualMs} ms`);
+  q.check('连锁加出营列阵四五秒就开打', ritualMs > 3800 && ritualMs < 7500, `${ritualMs} ms`);
   s = await st();
   q.check('战场上两边都有兵', s.battle.alive[0] > 0 && s.battle.alive[1] > 0, JSON.stringify(s.battle.alive));
   await sleep(1800);
@@ -327,24 +384,46 @@ try {
   const rivalsBefore = JSON.stringify((await st()).run.rivals.map((r) => r.power));
   await finish('lose');
   s = await st();
-  q.check('输了：战报写着败，掉一颗心', s.report.won === false && s.run.hearts === 2);
+  q.check('输了：战报写着败（对手几乎没掉血），掉一颗心', s.report.won === false && s.report.grade === 'loss' && s.run.hearts === 2 && (await probe('report-standing')) !== null && (await probe('report-left')) !== null);
   await shot('12-report-lost');
   await q.key('Enter', 600);
   s = await st();
-  q.check('输的那一年对手不长；照常发牌，回到建造', s.screen === 'build' && JSON.stringify(s.run.rivals.map((r) => r.power)) === rivalsBefore && s.run.year === 2 && s.run.hand.length >= 3);
-  const walls = s.run.rivals[s.run.target].walls;
+  q.check('输的那一年对手不长、也没有互相打；照常发牌，回到建造；每个对手重新预告', s.screen === 'build' && JSON.stringify(s.run.rivals.map((r) => r.power)) === rivalsBefore && s.run.year === 2 && s.run.hand.length >= 3 && s.run.news === null && s.spoils.every((x) => x !== null));
+  // 大胜：己方几乎没掉血。拆一道墙（不多拆），败者的四张专属牌随你挑，头一张是年初预告的那张
+  const walls = s.run.rivals[s.run.target].walls, told = s.run.rivals[s.run.target].spoil, loserEmpire = s.run.rivals[s.run.target].empire;
   await toBattle();
-  await finish('win');
+  await finishWith(0, 1);
   s = await st();
-  q.check('赢了：对手少一道墙', s.report.won === true && s.run.rivals[s.report.rival].walls === walls - 1);
+  q.check('大胜：战报写着大胜，对手只少一道墙', s.report.won === true && s.report.grade === 'crush' && s.report.standing[1] === 0 && s.run.rivals[s.report.rival].walls === walls - 1 && (await probe('report-grade')) !== null, JSON.stringify(s.report));
+  await shot('12b-report-crush');
   await q.key('Enter', 600);
   s = await st();
-  q.check('战利品三选一，头一张是败者的专属牌', s.screen === 'loot' && s.run.loot.length === 3, JSON.stringify(s.run.loot));
+  q.check('大胜的战利品：六选一——败者的四张专属牌（头一张是年初预告的那张）加两张普通牌', s.screen === 'loot' && s.run.loot.length === 6 && s.run.loot[0] === told && s.run.lootCards.slice(0, 4).every((c) => c.loot) && s.run.lootCards.slice(4).every((c) => !c.loot) && (await probe('loot-5')) !== null, JSON.stringify({ told, loserEmpire, loot: s.run.loot }));
+  q.check('没被打的两个对手这一年互相打了一场：报得出谁赢了谁', s.run.news !== null && s.run.news.winner !== s.report?.rival && s.run.news.loser !== s.run.news.winner, JSON.stringify(s.run.news));
   await shot('13-loot');
-  const lootCard = s.run.loot[0], handBefore = s.run.hand.length;
-  await q.click('loot-0', 500);
+  const lootCard = s.run.loot[1], handBefore = s.run.hand.length;
+  await q.key('Digit2', 500);
   s = await st();
-  q.check('拿了：牌进了手里，进入下一年', s.screen === 'build' && s.run.hand.includes(lootCard) && s.run.hand.length === Math.min(6, handBefore + 1) && s.run.year === 3);
+  q.check('挑了第二张（不是预告的那张）：牌进了手里，标着别国，进入下一年；右上有一行去年的战报', s.screen === 'build' && s.run.hand.includes(lootCard) && s.run.hand.length === Math.min(6, handBefore + 1) && s.run.year === 3 && (await probe('rival-news')) !== null);
+  // 险胜：己方只剩一成血。战利品照常三选一
+  await toBattle();
+  await finishWith(0, 0.1);
+  s = await st();
+  q.check('险胜：战报写着险胜', s.report.won === true && s.report.grade === 'narrow' && s.report.left <= 0.25, JSON.stringify(s.report));
+  await shot('12c-report-narrow');
+  await q.key('Enter', 600);
+  s = await st();
+  q.check('险胜的战利品照常三选一', s.screen === 'loot' && s.run.loot.length === 3 && s.run.lootCards[0].loot === true, JSON.stringify(s.run.loot));
+  await q.click('btn-cash', 500);
+  // 惜败：对手只剩半成血。掉一颗心（不多掉），抚恤多一截
+  s = await st();
+  const yearNow = s.run.year, income = s.ev.gold;
+  await toBattle();
+  await finishWith(1, 0.05);
+  s = await st();
+  q.check('惜败：战报写着惜败，掉一颗心，抚恤比平常多', s.report.won === false && s.report.grade === 'near' && s.run.hearts === 1 && s.report.gold - income - s.report.bounty > 8 + 3 * yearNow, JSON.stringify({ gold: s.report.gold, income, yearNow }));
+  await shot('12d-report-near');
+  await q.key('Enter', 600);
 
   // ───── D 存档 ─────
   await q.page.evaluate(() => { localStorage.clear(); localStorage.setItem('hex-dynasty.meta.v1', '{"v":1,"unlocked":3,"best":{"forge":2,"swarm":-1,"tech":-1,"gold":-1},"runs":9,"wins":4,"run":null}'); });
@@ -363,6 +442,24 @@ try {
   await q.click('btn-continue', 900);
   s = await st();
   q.check('接着上一局：大秦，刚才放的建筑还在', s.screen === 'build' && s.run.empire === 'qin' && s.run.hexes[e0].card === placed, placed);
+  // 上一版的存档：对手没有"今年掉哪张牌"、战报没有分级。读回来补上预告，接着玩
+  await q.page.evaluate(() => {
+    const key = 'hex-dynasty.meta.v2';
+    const m = JSON.parse(localStorage.getItem(key));
+    for (const rv of m.run.rivals) { delete rv.spoil; delete rv.spoil2; }
+    delete m.run.news;
+    m.run.last = null;
+    localStorage.setItem(key, JSON.stringify(m));
+  });
+  await q.open('mute=1&seed=9');
+  await q.click('btn-continue', 900);
+  s = await st();
+  q.check('上一版的存档接着玩：建筑还在，三个对手各补上了今年的预告', s.screen === 'build' && s.run.hexes[e0].card === placed && s.run.rivals.every((r) => r.spoil !== null) && s.spoils.every((x) => x !== null) && (await probe('spoil-0')) !== null, JSON.stringify(s.run.rivals.map((r) => r.spoil)));
+  await toBattle();
+  await finishWith(0, 1);
+  await q.key('Enter', 600);
+  s = await st();
+  q.check('补了预告的旧存档：打得了仗、拿得到战利品', s.screen === 'loot' && s.run.loot.length === 6);
 
   // ───── E 四个帝国的神迹 ─────
   for (const e of ['egypt', 'aztec', 'qin', 'greece']) {
@@ -413,6 +510,65 @@ try {
     if (key === 'colossus') q.check('十二金人：战场上有青铜巨像和重盾兵', s.battle.kinds.includes('colossus') && s.battle.kinds.includes('hoplite'));
   }
 
+  // ───── I 配方册 ─────
+  await q.open('fresh=1&mute=1&seed=41');
+  await q.click('emp-aztec', 200);
+  await q.startRun(800);
+  await q.cheat('gold', 400);
+  await q.cheat('hand', ['jaguar', 'tomb', 'obsidian']);
+  await sleep(250);
+  s = await st();
+  q.check('开局：没有一套配方开了头，手里的牌没有配方的标记', s.recipes.every((r) => !r.done) && (await probe('card-recipe-0')) === null);
+  // 豹营放在一块空地上，陵墓放在它旁边：不死豹神 2/3，牌子挂在豹营上；手里的火山炉标着"补得上"
+  const lot1 = empties(s).find((i) => neighbors(i).filter((n) => empties(s).includes(n)).length >= 2);
+  await q.clickHex(lot1, 350);
+  s = await st();
+  const side = neighbors(lot1).filter((n) => empties(s).includes(n));
+  await q.clickHex(side[0], 350);
+  await q.page.mouse.move(40, 600);
+  await sleep(250);
+  s = await st();
+  const und = () => s.recipes.find((r) => r.key === 'undead');
+  q.check('豹营旁边放了陵墓：不死豹神 2/3，牌子挂在豹营头上；手里的火山炉标着补得上这一套', s.run.hexes[lot1].card === 'jaguar' && und().have === 2 && und().need === 3 && !und().done && und().hex === lot1 && s.chips.some((c) => c.hex === lot1 && c.recipes.some((r) => r.name === '不死豹神' && r.have === 2)) && (await probe(`recipe-${lot1}-0`)) !== null && (await probe('card-recipe-0')) !== null, JSON.stringify(und()));
+  const powerPart = s.ev.power;
+  await shot('20-recipe-badge');
+  // 火山炉指着豹营另一边：预览说"成了"
+  await q.hoverHex(side[1], 400);
+  s = await st();
+  q.check('火山炉指着豹营旁边：预览里写着不死豹神成了', s.preview !== null && s.preview.recipes.some((r) => r.name === '不死豹神' && r.done) && (await probe('preview-recipe-0')) !== null, JSON.stringify(s.preview?.recipes));
+  await shot('21-recipe-preview');
+  await q.clickHex(side[1], 400);
+  await q.page.mouse.move(40, 600);
+  await sleep(250);
+  s = await st();
+  q.check('放下去：不死豹神成了，豹营的产出多一截（战力涨了两成以上），左上写着成了 1 套', und().done === true && s.ev.traits[lot1].includes('bandage') && s.ev.traits[lot1].includes('obsidian') && s.ev.power > powerPart * 1.2 && s.chips.some((c) => c.hex === lot1 && c.recipes.some((r) => r.done)), `${powerPart.toFixed(1)} → ${s.ev.power.toFixed(1)}`);
+  await q.clickHex(lot1, 300);
+  await q.page.mouse.move(40, 600);
+  await sleep(200);
+  await shot('22-recipe-done');
+  await q.key('Escape', 150);
+  // 拖走火山炉：预览说这一套散了
+  const away = empties(s).find((i) => !neighbors(lot1).includes(i));
+  if (away !== undefined) {
+    const letGo = await dragHex(q, side[1], away);
+    s = await st();
+    q.check('拖着火山炉离开豹营：预览说不死豹神散了', s.preview !== null && s.preview.recipes.some((r) => r.name === '不死豹神' && r.lost), JSON.stringify(s.preview?.recipes));
+    await q.key('Escape', 200);
+    await letGo();
+    await q.key('Escape', 100);
+    s = await st();
+  }
+  // 配方册
+  await q.key('KeyB', 350);
+  s = await st();
+  q.check('按 B：配方册翻开，八套都在，成了的那一套标着', s.book === true && (await probe('book')) !== null && (await probe('book-undead')) !== null && (await probe('book-bazaar')) !== null);
+  await shot('23-book');
+  await q.key('Escape', 250);
+  q.check('Esc 合上', (await st()).book === false);
+  await q.click('btn-book', 300);
+  q.check('点左上的「配方册」也翻得开', (await st()).book === true);
+  await q.click('btn-book-close', 300);
+
   // ───── G 结局 ─────
   await q.open('mute=1&seed=7');
   await q.page.evaluate(() => localStorage.clear());
@@ -436,7 +592,10 @@ try {
   await sleep(600);
   await shot('17-late-build');
   await q.cheat('horde', 4);
-  await toBattle();
+  await q.key('Space', 300);
+  const share2 = await musterBeats('18-');
+  q.check('后期的大场面：两军列阵那一拍兵也都在画面中间那一块里', share2 >= 0.8, `${Math.round(share2 * 100)}%`);
+  await q.waitFor(() => window.__game.state().screen === 'battle', 20000);
   await sleep(3200);
   const perf = await q.page.evaluate(() => window.__game.perf());
   q.check('后期开战：兵多、帧时间稳', perf.units >= 240 && perf.frameMs < 17 && perf.worstMs < 34, `兵 ${perf.units}，帧 ${perf.frameMs.toFixed(1)} ms（最慢 ${perf.worstMs.toFixed(1)}），绘制 ${perf.drawCalls} 次，实例 ${perf.instances}，三角 ${perf.triangles}`);

@@ -3,9 +3,9 @@
 import {
   ARCS, BALANCED, CARD, HEX_COUNT, MAX_LEVEL, MAX_TIER, TUNE, beginBattle, bestPlacement, bestRot, bestSpot, bestSwap, boardValue, buildable, canDemolish, canMerge, canMove, canPlace, castMiracle, createRun, demolish, drop,
   emptyHexes, endBattle, evalPlayer, evalRival, evaluate, expand, expandCost, merge, place, playerTier, previewDrop, redraw, redrawCost, rivalAlive, rivalPower, rivalTier, rotChoices, rotate, runBattle, sell,
-  setTarget, takeLoot, tuneRots, upgrade, upgradeCost, validHexes, yearsLeft,
+  planCard, recipeStates, setTarget, spoilLevel, takeLoot, tuneRots, upgrade, upgradeCost, validHexes, yearsLeft,
 } from '@hex/kernel';
-import type { Battle, Empire, Run, Weights } from '@hex/kernel';
+import type { Battle, Empire, Grade, Run, Weights } from '@hex/kernel';
 
 export interface Policy {
   name: string;
@@ -25,9 +25,11 @@ export interface Policy {
   miracle: boolean;
   /** 岛摆满之后，手里放不下的牌要是换掉岛上哪一座能涨分，就拆了换上（到了第三阶的祭坛就是这么被换掉的） */
   demolish: boolean;
+  /** 看着预告挑对手：打得过的那几个里头，挑"缴获的那张牌放到自己岛上涨分最多"的（缺省照 target 挑） */
+  spoils?: boolean;
 }
 
-export const GREEDY: Policy = { name: '认真摆', place: 'score', weights: BALANCED, redraw: true, combo: false, target: 'sure', miracle: true, demolish: true };
+export const GREEDY: Policy = { name: '认真摆', place: 'score', weights: BALANCED, redraw: true, combo: false, target: 'sure', miracle: true, demolish: true, spoils: true };
 export const COMBO: Policy = { ...GREEDY, name: '认真摆·会调阵', combo: true };
 export const CASUAL: Policy = { ...GREEDY, name: '随手摆（三格里挑一格）', place: 'casual', redraw: false, target: 'weakest', demolish: false };
 export const RANDOM: Policy = { ...GREEDY, name: '乱摆', place: 'random', redraw: false, target: 'weakest', demolish: false };
@@ -60,6 +62,12 @@ export interface FightLog {
   full: boolean;
   /** 三级的建筑有几座（王城不算） */
   l3: number;
+  /** 岛上别国的专属建筑有几座；成了的配方有哪几套 */
+  foreign: number;
+  recipes: string[];
+  grade: Grade;
+  /** 打完那一刻赢的一方还剩多少血（相对它开战时的总血量） */
+  left: number;
 }
 export interface RunLog {
   empire: Empire;
@@ -319,15 +327,30 @@ function buildPhase(run: Run, p: Policy, rnd: () => number): void {
 }
 
 function pickTarget(run: Run, p: Policy): void {
-  const mine = evalPlayer(run).power;
+  const me = evalPlayer(run);
+  const mine = me.power;
   let weak = -1, wp = Infinity, strong = -1, sp = -Infinity, sure = -1, up = -Infinity;
+  const beatable: number[] = [];
   run.rivals.forEach((_, i) => {
     if (!rivalAlive(run, i)) return;
     const pw = rivalPower(run, i);
     if (pw < wp) { wp = pw; weak = i; }
     if (pw > sp) { sp = pw; strong = i; }
+    if (mine >= 1.25 * pw) beatable.push(i);
     if (mine >= 1.25 * pw && pw > up) { up = pw; sure = i; }
   });
+  // 看着预告挑：打得过的不止一个时，谁掉的那张牌放到自己岛上涨分最多就打谁（涨得差不多就还是照老办法挑最强的）
+  if (p.target === 'sure' && p.spoils === true && p.place === 'score' && beatable.length > 1) {
+    const w = weightsNow(run, p), yl = yearsLeft(run);
+    const base = boardValue(me, w, yl);
+    let best = sure, bg = -Infinity;
+    for (const i of beatable) {
+      const plan = planCard(run, run.rivals[i]!.spoil!, spoilLevel(run));
+      const g = (plan === null ? 0 : boardValue(plan.after, w, yl) - base) + (i === sure ? 0.5 : 0);
+      if (g > bg) { bg = g; best = i; }
+    }
+    sure = best;
+  }
   setTarget(run, p.target === 'weakest' ? weak : p.target === 'strongest' ? strong : sure >= 0 ? sure : weak);
 }
 
@@ -349,8 +372,11 @@ function loot(run: Run, p: Policy, rnd: () => number): void {
     if (valid.length === 0 && emptyHexes(run.board) === 0 && expandCost(run) === null) return;
     let v = -1e9;
     if (p.place !== 'score') v = rnd() + (i === 0 && p.place === 'casual' ? 0.5 : 0);
-    else if (valid.length === 0) v = 0;
-    else v = bestPlacement(run.board, run.empire, tier, c.type, p.weights, yl, c.level ?? 1)?.value ?? 0;
+    else if (valid.length === 0) {
+      // 没有空地、也叠不上去：会拆的机器人看"拆哪一座换上它"涨不涨分（岛摆满之后别国的牌只有这一条路进来）
+      const s = p.demolish ? bestSwap(run.board, run.empire, tier, c.type, weightsNow(run, p), yl, c.level ?? 1) : null;
+      v = s === null ? 0 : boardValue(evaluate(run.board, run.empire, tier), weightsNow(run, p), yl) + s.gain;
+    } else v = bestPlacement(run.board, run.empire, tier, c.type, weightsNow(run, p), yl, c.level ?? 1)?.value ?? 0;
     if (v > bv) { bv = v; best = i; }
   });
   takeLoot(run, best);
@@ -383,13 +409,15 @@ export function playRun(seed: number, empire: Empire, diff: number, p: Policy, o
     const built = run.board.hexes.filter((h, i) => i > 0 && h.unlocked && h.card !== null).length;
     const l3 = run.board.hexes.filter((h, i) => i > 0 && h.unlocked && h.card !== null && h.level >= 3).length;
     const full = expandCost({ ...run, phase: 'build' }) === null && emptyHexes(run.board) === 0;
+    const foreign = run.board.hexes.filter((h, i) => i > 0 && h.unlocked && h.card !== null && CARD[h.card].empire !== null && CARD[h.card].empire !== run.empire).length;
+    const recipes = recipeStates(run.board, run.empire, pe).filter((s) => s.done).map((s) => s.key);
     const rep = endBattle(run, b);
     log.earned += rep.gold;
     const acts = pe.cascade.acts;
     log.fights.push({
       year: phase() === 'won' || phase() === 'lost' ? run.year : run.year - 1, won: rep.won, seconds: rep.seconds, lowShare: rep.lowShare, power: pe.power, rivalPower: rp,
       units: pe.units, rivalUnits: re.units, income: pe.gold, gold: goldBefore, built, lit: acts.filter((a) => a > 0).length, acts: acts.reduce((s, a) => s + a, 0), maxActs: Math.max(...acts),
-      waves: pe.cascade.waves, pulses: pe.cascade.pulses.length, tier, rivalTier: rt, full, l3,
+      waves: pe.cascade.waves, pulses: pe.cascade.pulses.length, tier, rivalTier: rt, full, l3, foreign, recipes, grade: rep.grade, left: rep.left,
     });
     if (phase() === 'loot') {
       const g = run.gold;

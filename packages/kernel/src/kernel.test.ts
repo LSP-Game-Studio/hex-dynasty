@@ -3,6 +3,7 @@ import {
   axisDir, ALL_CARDS, CARD, DIFFICULTY, EMPIRES, HEX_COUNT, MAX_ACTS, PRESETS, TUNE, beginBattle, bestSwap, canDemolish, canMerge, canMove, canPlace, cardsIn, cloneBoard, createBattle, createMeta, createRng, createRun, deckWeights, decreeDirs, demolish, demolishRefund, drop, dropKind,
   endBattle, evalPlayer, evaluate, expand, findWalls, generateBoard, growRival, isOpening, linkTarget, lootLevel, lootPool, merge, mergeRefund, move, parseMeta, place, playerTier, preset, rankOf, previewDrop, previewPlace, recordRun, redraw, redrawCost, redrawPrice, rngInt, rotate, runBattle,
   runCascade, sell, serializeMeta, stackOnlyHalf, stepBattle, takeLoot, tierMul, tierOf, upgrade, upgradeCost, validHexes,
+  EMPIRE_CARDS, RECIPES, planCard, recipeProgressed, recipeStates, recipesHelped, recipesShown, sideLeft, spoilLevel, spoilPlan,
 } from './index';
 import type { Board, CardType, Squad } from './index';
 
@@ -560,7 +561,8 @@ describe('一局的规则', () => {
     run.year = TUNE.lootLevelAt[0] - 1;
     win();
     expect(run.loot![0]).toMatchObject({ loot: true, level: 2 });
-    expect(run.loot![1]!.level).toBe(undefined);
+    // 后两张是普通牌，不带级
+    expect(run.loot!.at(-1)!.level).toBe(undefined);
     takeLoot(run, 0);
     expect(run.hand.at(-1)).toMatchObject({ loot: true, level: 2 });
   });
@@ -743,6 +745,258 @@ describe('一局的规则', () => {
     won.phase = 'won';
     expect(recordRun(m, won)).toBe(true);
     expect(m.unlocked).toBe(1);
+  });
+});
+
+describe('配方册', () => {
+  const state = (b: Board, owner: 'egypt' | 'aztec' | 'qin' | 'greece', key: string) => recipeStates(b, owner, evaluate(b, owner)).find((x) => x.key === key)!;
+  it('五套招牌连锁各自都算成了一套配方', () => {
+    for (const p of PRESETS) {
+      const st = state(p.board, p.empire, p.key);
+      expect(st, p.key).toMatchObject({ done: true, missing: [] });
+      expect(st.have).toBe(st.need);
+      expect(st.hex).toBeGreaterThan(0);
+    }
+    // 配方的名字不重样，要的东西都是牌堆里有的
+    expect(new Set(RECIPES.map((r) => r.key)).size).toBe(RECIPES.length);
+    for (const r of RECIPES) for (const part of r.parts) expect(part === 'foreign' || ALL_CARDS.includes(part)).toBe(true);
+  });
+  it('不死豹神：三样都在还不够，豹营要同时挨着陵墓和火山炉', () => {
+    const b = blank();
+    put(b, 1, 'jaguar'); put(b, 2, 'tomb');
+    expect(state(b, 'aztec', 'undead')).toMatchObject({ done: false, have: 2, need: 3, missing: ['obsidian'], hex: 1 });
+    // 火山炉放在够不着豹营的地方：三样齐了，关系没成
+    put(b, 4, 'obsidian');
+    expect(state(b, 'aztec', 'undead')).toMatchObject({ done: false, have: 3, missing: [] });
+    // 挪到豹营旁边（18 挨着 1）：成了，牌子挂在豹营上
+    b.hexes[4]!.card = null; b.hexes[4]!.level = 0;
+    put(b, 18, 'obsidian');
+    expect(state(b, 'aztec', 'undead')).toMatchObject({ done: true, have: 3, hex: 1 });
+  });
+  it('配方成了有奖励：主角那座建筑的产出乘 recipeBoost，一座只吃一份；没成就没有', () => {
+    const b = blank();
+    put(b, 1, 'jaguar'); put(b, 2, 'tomb');
+    const before = evaluate(b, 'aztec');
+    const n0 = before.squads.find((s) => s.kind === 'jaguar')!.count;
+    expect(before.recipes).toEqual([]);
+    expect(before.stats[1]!.boost).toBe(false);
+    put(b, 18, 'obsidian');
+    const after = evaluate(b, 'aztec');
+    expect(after.recipes).toEqual(['undead']);
+    expect(after.stats[1]!.boost).toBe(true);
+    expect(after.squads.find((s) => s.kind === 'jaguar')!.count).toBe(Math.round(n0 * TUNE.recipeBoost));
+    expect(after.power).toBeGreaterThan(before.power * 1.2);
+    // 连弩同时成了"太阳长城"和"雷霆连弩"：也只吃一份
+    const c = blank();
+    put(c, 18, 'beacon'); put(c, 10, 'beacon'); put(c, 1, 'crossbow'); put(c, 2, 'pyramid', 1, 3);
+    const one = evaluate(c, 'qin');
+    put(c, 7, 'thunder');
+    const two = evaluate(c, 'qin');
+    expect(one.recipes).toEqual(['sunwall']);
+    expect(two.recipes.sort()).toEqual(['stormbow', 'sunwall']);
+    expect(two.towers.find((t) => t.kind === 'crossbow')!.dmg).toBe(one.towers.find((t) => t.kind === 'crossbow')!.dmg);
+    // 双羽蛇成了：两条羽蛇不用分祭品
+    const d = blank();
+    put(d, 1, 'bloodaltar'); put(d, 7, 'farm', 2);
+    const split = evaluate(d, 'aztec').squads.find((s) => s.kind === 'serpent')!;
+    expect(split.count).toBe(2);
+    put(d, 3, 'starring', 1, 1); put(d, 4, 'farm');
+    const whole = evaluate(d, 'aztec');
+    expect(whole.recipes).toEqual(['twins']);
+    expect(whole.squads.find((s) => s.kind === 'serpent')!.hp).toBeGreaterThan(split.hp * 1.6);
+  });
+  it('三折天雷：同一座方尖碑要点亮两座雷神殿；只点亮一座不算', () => {
+    const b = blank();
+    put(b, 2, 'farm'); put(b, 3, 'obelisk', 1, 0); put(b, 11, 'thunder');
+    expect(state(b, 'egypt', 'prism')).toMatchObject({ done: false, have: 2, missing: ['thunder'] });
+    put(b, 10, 'thunder');
+    expect(state(b, 'egypt', 'prism')).toMatchObject({ done: true });
+    // 方尖碑转开：两座雷神殿都在，但光没打到
+    b.hexes[3]!.rot = 3;
+    expect(state(b, 'egypt', 'prism')).toMatchObject({ done: false, have: 3, missing: [] });
+  });
+  it('太阳长城：连弩要在墙上、还要挨着金字塔；王城可以当墙的一头', () => {
+    const b = blank();
+    // 墙 18–1–2–10；连弩在 1，金字塔在 2
+    put(b, 18, 'beacon'); put(b, 10, 'beacon'); put(b, 1, 'crossbow'); put(b, 2, 'pyramid', 1, 3);
+    expect(state(b, 'qin', 'sunwall').done).toBe(true);
+    // 拆掉一座烽火台：墙没了
+    b.hexes[10]!.card = null; b.hexes[10]!.level = 0;
+    expect(state(b, 'qin', 'sunwall')).toMatchObject({ done: false, have: 3 });
+    // 王城当一头：烽火台 7、连弩 1 在过王城的轴线上（7–1–0），金字塔在 2 挨着 1
+    const c = blank();
+    put(c, 7, 'beacon'); put(c, 1, 'crossbow'); put(c, 2, 'pyramid', 1, 3);
+    expect(state(c, 'egypt', 'sunwall').done).toBe(true);
+  });
+  it('双羽蛇、雷电金人、雷霆连弩、不死兵马俑：各自的关系', () => {
+    const b = blank();
+    put(b, 1, 'bloodaltar'); put(b, 7, 'farm');
+    expect(state(b, 'aztec', 'twins')).toMatchObject({ done: false, have: 1, missing: ['starring'] });
+    // 星环塔在 3（隔两格连着 1），自己被 4 上的农庄点到再传过去：血祭坛被点两次
+    put(b, 3, 'starring', 1, 1); put(b, 4, 'farm');
+    expect(evaluate(b, 'aztec').cascade.acts[1]).toBeGreaterThanOrEqual(2);
+    expect(state(b, 'aztec', 'twins').done).toBe(true);
+    const c = blank();
+    put(c, 2, 'colossus'); put(c, 9, 'bronze');
+    expect(state(c, 'qin', 'colossus')).toMatchObject({ done: false, have: 2 });
+    put(c, 3, 'thunder');
+    expect(state(c, 'qin', 'colossus').done).toBe(true);
+    const d = blank();
+    put(d, 1, 'crossbow'); put(d, 2, 'thunder'); put(d, 4, 'terracotta'); put(d, 5, 'tomb');
+    expect(state(d, 'qin', 'stormbow').done).toBe(true);
+    expect(state(d, 'qin', 'deathless').done).toBe(true);
+    d.hexes[5]!.card = null; d.hexes[5]!.level = 0;
+    put(d, 10, 'tomb');
+    expect(state(d, 'qin', 'deathless')).toMatchObject({ done: false, have: 2, missing: [] });
+  });
+  it('万邦商栈：算的是"别国的专属建筑"，看这座岛是谁的', () => {
+    const b = blank();
+    put(b, 1, 'market'); put(b, 2, 'crossbow'); put(b, 18, 'beacon');
+    // 埃及人的岛上，连弩和烽火台都是别国的
+    expect(state(b, 'egypt', 'bazaar')).toMatchObject({ done: true, have: 3 });
+    // 大秦自己的岛上不算
+    expect(state(b, 'qin', 'bazaar')).toMatchObject({ done: false, have: 1, missing: ['foreign', 'foreign'] });
+    // 通用牌不算别国的
+    const c = blank();
+    put(c, 1, 'market'); put(c, 2, 'barracks'); put(c, 18, 'tower');
+    expect(state(c, 'egypt', 'bazaar')).toMatchObject({ done: false, have: 1 });
+  });
+  it('哪张牌补得上缺口、哪些配方挂牌子', () => {
+    const b = blank();
+    put(b, 1, 'jaguar'); put(b, 2, 'tomb'); put(b, 5, 'crossbow');
+    const st = recipeStates(b, 'aztec', evaluate(b, 'aztec'));
+    // 火山炉补不死豹神；雷神殿补雷霆连弩；农庄谁也不补
+    expect(recipesHelped(st, 'obsidian', 'aztec').map((x) => x.key)).toEqual(['undead']);
+    expect(recipesHelped(st, 'thunder', 'aztec').map((x) => x.key)).toContain('stormbow');
+    expect(recipesHelped(st, 'farm', 'aztec')).toEqual([]);
+    // 一样都还没有的配方不算（不然每张牌都沾边）
+    expect(recipesHelped(st, 'colossus', 'aztec')).toEqual([]);
+    // 岛上有了别国建筑（陵墓、连弩），但没有商栈：别国的牌不算"补得上万邦商栈"；商栈才算；有了商栈之后别国的牌才算
+    expect(recipesHelped(st, 'thunder', 'aztec').map((x) => x.key)).not.toContain('bazaar');
+    expect(recipesHelped(st, 'market', 'aztec').map((x) => x.key)).toEqual(['bazaar']);
+    const m = blank();
+    put(m, 1, 'market'); put(m, 9, 'tomb');
+    const sm = recipeStates(m, 'aztec', evaluate(m, 'aztec'));
+    expect(recipesHelped(sm, 'beacon', 'aztec').map((x) => x.key)).toContain('bazaar');
+    // 报不报"有进展"：头一样不报；开了头再凑上点名的一样才报
+    const was = recipeStates(blank(), 'aztec', evaluate(blank(), 'aztec'));
+    expect(st.filter((x, k) => recipeProgressed(was[k]!, x))).toEqual([]);
+    put(b, 18, 'obsidian');
+    const now = recipeStates(b, 'aztec', evaluate(b, 'aztec'));
+    expect(now.filter((x, k) => recipeProgressed(st[k]!, x)).map((x) => x.key)).toEqual(['undead']);
+    // 凑了两样以上的才在岛上挂牌子：不死豹神 2/3 挂；雷霆连弩 1/2、太阳长城 1/3 只有一样，不挂
+    const shown = recipesShown(st).map((x) => x.key);
+    expect(shown).toEqual(['undead']);
+  });
+});
+
+describe('年初预告战利品、战果分级', () => {
+  const end = (run: ReturnType<typeof createRun>, mine: number, foe: number) => {
+    const b = beginBattle(run, false, true)!;
+    // 把两边的血直接改成"还剩这么多"；0 = 这一边一碰就倒、而且伤不了人（连岛上的支援也撤掉），所以赢的一方打完正好还剩那么多
+    for (const side of [0, 1] as const) {
+      const share = side === 0 ? mine : foe;
+      for (const u of b.units) if (u.side === side) { u.hp = share <= 0 ? 0.001 : u.maxHp * share; if (share <= 0) u.dmg = 0; }
+      if (share <= 0) { const st = b.sides[side]; st.towers = []; st.pyramids = []; st.bolts = []; st.calendars = []; st.miracle = -1e9; }
+    }
+    runBattle(b);
+    return { b, rep: endBattle(run, b) };
+  };
+  it('开局每个对手今年掉哪张牌就定了：是它自己的专属牌，大胜多给的那张不重样', () => {
+    const run = createRun(31, 'egypt');
+    for (const rv of run.rivals) {
+      expect(EMPIRE_CARDS[rv.empire]).toContain(rv.spoil);
+      expect(EMPIRE_CARDS[rv.empire]).toContain(rv.spoil2);
+      expect(rv.spoil2).not.toBe(rv.spoil);
+    }
+    expect(createRun(31, 'egypt').rivals.map((x) => x.spoil)).toEqual(run.rivals.map((x) => x.spoil));
+  });
+  it('缴获的牌放哪里最值：试放不改岛；岛满了就看拆哪一座换', () => {
+    const run = createRun(31, 'egypt');
+    const before = JSON.stringify(run.board);
+    const plan = spoilPlan(run, run.target)!;
+    expect(plan.type).toBe(run.rivals[run.target]!.spoil);
+    expect(plan.level).toBe(spoilLevel(run));
+    expect(plan.replaces).toBe(null);
+    expect(run.board.hexes[plan.hex]!.card).toBe(null);
+    expect(plan.after.stats[plan.hex]).not.toBe(null);
+    expect(JSON.stringify(run.board)).toBe(before);
+    // 把开着的空地都填上：只能换
+    for (let i = 1; i < HEX_COUNT; i++) { const h = run.board.hexes[i]!; if (h.unlocked && h.card === null) { h.card = 'farm'; h.level = 1; } }
+    const full = JSON.stringify(run.board);
+    const swap = planCard(run, 'colossus', 3);
+    expect(swap).not.toBe(null);
+    expect(swap!.replaces).not.toBe(null);
+    expect(JSON.stringify(run.board)).toBe(full);
+  });
+  it('打赢拿到的就是年初预告的那一张；过了年每个对手重新预告', () => {
+    const run = createRun(9, 'egypt');
+    const told = run.rivals[run.target]!.spoil!;
+    const { rep } = end(run, 0.4, 0);
+    expect(rep.won).toBe(true);
+    expect(run.loot![0]).toMatchObject({ type: told, loot: true });
+    for (const rv of run.rivals) expect(EMPIRE_CARDS[rv.empire]).toContain(rv.spoil);
+  });
+  it('战果分级：剩多少血定大胜 / 胜 / 险胜、惜败 / 败；墙和心照旧一场一道、一颗', () => {
+    const crush = createRun(9, 'egypt');
+    const t = crush.target;
+    const c = end(crush, 1, 0);
+    expect(c.rep).toMatchObject({ won: true, grade: 'crush' });
+    expect(c.rep.left).toBeGreaterThanOrEqual(TUNE.gradeCrush);
+    expect(c.rep.standing[1]).toBe(0);
+    expect(crush.rivals[t]!.walls).toBe(TUNE.walls - 1);
+    // 大胜：败者的四张专属牌随你挑，后面照旧两张普通牌
+    expect(crush.loot!.length).toBe(6);
+    expect(crush.loot!.slice(0, 4).map((x) => x.type).sort()).toEqual([...EMPIRE_CARDS[crush.rivals[t]!.empire]].sort());
+    expect(crush.loot!.slice(0, 4).every((x) => x.loot)).toBe(true);
+    expect(crush.loot!.slice(4).every((x) => !x.loot)).toBe(true);
+
+    const win = createRun(9, 'egypt');
+    expect(end(win, 0.4, 0).rep).toMatchObject({ won: true, grade: 'win' });
+    expect(win.loot!.length).toBe(3);
+    const narrow = createRun(9, 'egypt');
+    expect(end(narrow, 0.1, 0).rep).toMatchObject({ won: true, grade: 'narrow' });
+    expect(narrow.loot!.length).toBe(3);
+    expect(narrow.rivals[narrow.target]!.walls).toBe(TUNE.walls - 1);
+
+    const loss = createRun(9, 'egypt');
+    const l = end(loss, 0, 1);
+    expect(l.rep).toMatchObject({ won: false, grade: 'loss' });
+    expect(loss.hearts).toBe(TUNE.hearts - 1);
+    const near = createRun(9, 'egypt');
+    const n = end(near, 0, 0.05);
+    expect(n.rep).toMatchObject({ won: false, grade: 'near' });
+    expect(near.hearts).toBe(TUNE.hearts - 1);
+    // 惜败的抚恤多一截
+    const base = TUNE.loseGold + TUNE.loseGoldPerYear * 1;
+    expect(n.rep.gold - l.rep.gold).toBe(Math.round(base * TUNE.nearLossGold) - base);
+    expect(sideLeft(n.b, 1)).toBeLessThanOrEqual(TUNE.gradeNear);
+  });
+  it('没被你打的两个对手每年互相打一场：报得出谁赢了谁；只剩一个对手就不打；输的那年不打', () => {
+    const run = createRun(9, 'egypt');
+    const t = run.target;
+    end(run, 1, 0);
+    expect(run.news).not.toBe(null);
+    expect([run.news!.winner, run.news!.loser].sort()).toEqual([0, 1, 2].filter((i) => i !== t));
+    const two = createRun(9, 'egypt');
+    two.rivals[(two.target + 1) % 3]!.walls = 0;
+    end(two, 1, 0);
+    expect(two.news).toBe(null);
+    const lost = createRun(9, 'egypt');
+    end(lost, 0, 1);
+    expect(lost.news).toBe(null);
+  });
+  it('旧存档（没有预告的）读回来：补上今年的预告，接着玩', () => {
+    const meta = createMeta();
+    const run = createRun(77, 'qin');
+    for (const rv of run.rivals) { delete rv.spoil; delete rv.spoil2; }
+    delete run.news;
+    meta.run = run;
+    const back = parseMeta(serializeMeta(meta))!;
+    expect(back.run).not.toBe(null);
+    for (const rv of back.run!.rivals) expect(EMPIRE_CARDS[rv.empire]).toContain(rv.spoil);
+    expect(back.run!.news).toBe(null);
+    expect(spoilPlan(back.run!, back.run!.target)).not.toBe(null);
   });
 });
 

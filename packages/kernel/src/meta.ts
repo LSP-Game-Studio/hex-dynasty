@@ -1,6 +1,7 @@
 // 局外：只有一条难度梯。赢了当前最高的一档就解锁下一档；每个帝国记着赢过的最高档。进行到一半的局也存在这里。
 import { DIFFICULTY, EMPIRES } from './content';
 import type { Empire } from './content';
+import { rollSpoils } from './run';
 import type { Run } from './run';
 
 export interface Meta {
@@ -49,6 +50,13 @@ export function parseMeta(text: string | null): Meta | null {
     if (m.run !== null) for (const b of [m.run.board, ...m.run.rivals.map((x) => x.board)]) for (const h of b.hexes) h.half = h.half === true;
     // M3 之前存下的局接着玩（规则按新的算）：移位不再计次，那一项丢掉
     if (m.run !== null) delete (m.run as { moved?: boolean }).moved;
+    // "年初预告战利品"之前存下的局：对手今年掉哪张牌还没定，现在补上（接着这一局的随机数往下掷）
+    if (m.run !== null && m.run.rivals.some((x) => x.walls > 0 && x.spoil === undefined)) {
+      const r = { s: m.run.s };
+      rollSpoils(m.run, r);
+      m.run.s = r.s;
+    }
+    if (m.run !== null && m.run.news === undefined) m.run.news = null;
     return m;
   } catch {
     return null;

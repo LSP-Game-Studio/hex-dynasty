@@ -13,6 +13,7 @@ const diff = Number(process.argv[5] ?? 0);
 const q = await start({ width: 1600, height: 900 });
 const st = () => q.state();
 const probe = (id) => q.page.evaluate((i) => window.__game.find(i), id);
+const OWN = { egypt: ['pyramid', 'obelisk', 'tomb', 'ark'], aztec: ['jaguar', 'bloodaltar', 'obsidian', 'calendar'], qin: ['beacon', 'terracotta', 'crossbow', 'colossus'], greece: ['hoplite', 'thunder', 'starring', 'menagerie'] };
 const TROOPS = ['barracks', 'terracotta', 'jaguar', 'hoplite', 'ark', 'bloodaltar', 'colossus', 'menagerie', 'tower', 'crossbow', 'pyramid', 'thunder', 'farm'];
 const log = [];
 let ok = false;
@@ -97,7 +98,8 @@ try {
     }
     s = await st();
     const rep = s.report;
-    log.push({ year, built, acts, tier: s.run.tier, power: Math.round(power), foe: Math.round(foe), placed, sold, expanded, upgraded, redrawn, won: rep?.won ?? null, secs: rep ? +rep.seconds.toFixed(1) : null, minShare: +minShare.toFixed(2), casts, gold: s.run.gold, hearts: s.run.hearts });
+    const foreign = s.run.hexes.filter((h, i) => i > 0 && h.unlocked && h.card && !['farm', 'bronze', 'barracks', 'tower', 'altar', 'market'].includes(h.card) && !OWN[empire].includes(h.card)).length;
+    log.push({ year, built, acts, tier: s.run.tier, power: Math.round(power), foe: Math.round(foe), placed, sold, expanded, upgraded, redrawn, foreign, recipes: s.recipes.filter((r) => r.done).map((r) => r.name).join('+'), grade: rep?.grade ?? null, won: rep?.won ?? null, secs: rep ? +rep.seconds.toFixed(1) : null, minShare: +minShare.toFixed(2), casts, gold: s.run.gold, hearts: s.run.hearts });
     console.log(JSON.stringify(log[log.length - 1]));
     await q.key('Enter', 500);
     s = await st();

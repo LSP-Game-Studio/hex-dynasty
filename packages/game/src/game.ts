@@ -9,15 +9,15 @@ import type { Vec3 } from '@dream/format';
 import { cell, createCanvasMeasure, createUi } from '@dream/ui';
 import type { Rgba, SpriteInfo, Ui, UiProbe } from '@dream/ui';
 import {
-  BATTLE_DT, CARD, DIFFICULTY, EMPIRE, TIER_NAME, TRAITS, TUNE, beginBattle, bestRotFor, bestSpot, buildable, canDemolish, canPlace, castMiracle, cloneBoard, createBattle, createMeta, createRng, createRun, demolish, demolishRefund, drop, dropKind,
+  BATTLE_DT, CARD, DIFFICULTY, EMPIRE, TIER_NAME, TRAITS, TUNE, beginBattle, bestRotFor, bestSpot, boardAfterDrop, boardAfterPlace, buildable, canDemolish, canPlace, castMiracle, cloneBoard, createBattle, createMeta, createRng, createRun, demolish, demolishRefund, drop, dropKind,
   endBattle, evalPlayer,
   evalRival, expand, growRival, hpShare, isOpening, mergeRefund, parseMeta, redrawCost, upgradeCost, place, playerRank, playerTier, preset, previewDrop, previewPlace, recordRun, redraw, rivalRank, rivalTier, rotChoices, rotate, sell, serializeMeta, setTarget, stackOnlyHalf, stepBattle, takeLoot,
-  traitCount, upgrade,
+  recipeProgressed, recipeStates, recipesShown, spoilLevel, spoilPlan, traitCount, upgrade,
 } from '@hex/kernel';
-import type { Battle, CardType, Cascade, Empire, Eval, Meta, Pulse, Report, Rival, Run, Trait } from '@hex/kernel';
+import type { Battle, Board, CardType, Cascade, Empire, Eval, Meta, Pulse, RecipeState, Report, Rival, Run, SpoilPlan, Trait } from '@hex/kernel';
 import type { Sound } from './audio';
 import { buildHud } from './hud';
-import type { Chip, HudCells, HudHost, Preview, Screen } from './hud';
+import type { Chip, HudCells, HudHost, Preview, RecipeNote, Screen, SpoilInfo } from './hud';
 import { PULSE_COL, World } from './scene';
 import { C, PAL } from './theme';
 
@@ -50,8 +50,18 @@ export interface GameOptions {
 }
 
 const SAVE_KEY = 'hex-dynasty.meta.v2';
-/** 出营列阵演多久（1× 速度下的秒数；跟着倍速走） */
-const MUSTER_SECONDS = 1.5;
+/**
+ * 出营列阵分三拍（1× 速度下的秒数；跟着倍速走）：
+ *   出营  机位留在自己岛上，各座兵营一座一座往外出兵；
+ *   进场  镜头摇到战场，两边的兵跑到各自的阵位；
+ *   列阵  两军站定对峙半秒多，吹号——然后才开打。
+ */
+const MUSTER_OUT = 0.9, MUSTER_MARCH = 1.15, MUSTER_HOLD = 0.6;
+const MUSTER_SECONDS = MUSTER_OUT + MUSTER_MARCH + MUSTER_HOLD;
+/** 出营那一拍结束时，兵跑完了全程的这么多（刚出岛） */
+const MUSTER_OUT_SHARE = 0.34;
+/** 列阵对峙时战场机位拉远多少倍：两条阵线都收在画面中间 */
+const MUSTER_WIDE = 1.5;
 
 export interface GameApi {
   state(): Record<string, unknown>;
@@ -119,6 +129,13 @@ export class Game implements HudHost {
   scouting = false;
   preview: Preview | null = null;
   chips: Chip[] = [];
+  /** 配方册：每套配方在自己岛上走到哪了；开没开着那一页 */
+  recipes: RecipeState[] = [];
+  book = false;
+  /** 三个对手今年各掉哪张牌、放到自己岛上会怎样 */
+  spoils: (SpoilInfo | null)[] = [];
+  /** 出营列阵演到第几拍（0 = 没在演；1 出营、2 进场、3 列阵） */
+  musterBeat = 0;
   ritual: { total: number; shown: number; waves: number } | null = null;
   toast: { text: string; color: Rgba } | null = null;
   readonly cells: HudCells = { share: cell(0.5), miracle: cell(0), foeMiracle: cell(0) };
@@ -163,6 +180,9 @@ export class Game implements HudHost {
   private rite: Ritual | null = null;
   private horde = 1;
   private chipSig = '';
+  private plans: (SpoilPlan | null)[] = [];
+  /** 鼠标指着右上哪个对手（-1 = 没有）：岛上亮出"缴获它那张牌放哪、会怎样" */
+  private spoilHover = -1;
 
   private constructor(o: GameOptions, world: World, ui: Ui, meta: Meta) {
     this.r = o.renderer;
@@ -241,7 +261,7 @@ export class Game implements HudHost {
     if (this.screen === 'ritual' && !this.help) this.stepRitual(real);
     if (b !== null && this.run !== null && (this.screen !== 'ritual' || this.muster >= 0)) {
       if (this.screen === 'battle' && !this.help) this.stepBattle(b, real);
-      this.world.drawBattle(b, this.screen === 'battle' ? Math.min(1, this.acc / BATTLE_DT) : 1, this.screen === 'ritual' ? this.muster / MUSTER_SECONDS : 1);
+      this.world.drawBattle(b, this.screen === 'battle' ? Math.min(1, this.acc / BATTLE_DT) : 1, this.screen === 'ritual' ? this.musterRun() : 1);
     }
     this.world.update(real, this.cssW / Math.max(1, this.cssH));
     if (this.screen === 'build' || this.screen === 'ritual') {
@@ -289,6 +309,18 @@ export class Game implements HudHost {
     if (run === null) return;
     this.ev = evalPlayer(run);
     this.rivalEv = run.rivals.map((_, i) => evalRival(run, i));
+    this.recipes = recipeStates(run.board, run.empire, this.ev);
+    this.plans = run.rivals.map((_, i) => spoilPlan(run, i));
+    this.spoils = run.rivals.map((rv, i) => {
+      if (rv.walls <= 0 || rv.spoil === undefined) return null;
+      const plan = this.plans[i] ?? null;
+      const sum = (e: Eval): number => e.cascade.acts.reduce((s, a) => s + a, 0);
+      return {
+        type: rv.spoil, level: spoilLevel(run), hex: plan?.hex ?? -1, replaces: plan?.replaces ?? null,
+        dPower: plan === null ? 0 : plan.after.power - this.ev!.power, dActs: plan === null ? 0 : sum(plan.after) - sum(this.ev!),
+        recipes: plan === null ? [] : this.recipeNotes(plan.board, plan.after),
+      };
+    });
     this.showRun(run, animate);
     if (this.selectedCard >= run.hand.length) this.selectedCard = run.hand.length - 1;
     this.updatePreview();
@@ -303,6 +335,30 @@ export class Game implements HudHost {
     } catch {
       // 存不了就算了：这一局照常玩
     }
+  }
+
+  /** 换成 board / after 这座岛之后，哪几套配方有进展（新成的、多凑了一样的） */
+  private recipeNotes(board: Board | null, after: Eval): RecipeNote[] {
+    const run = this.run;
+    if (run === null || board === null) return [];
+    const out: RecipeNote[] = [];
+    const next = recipeStates(board, run.empire, after);
+    next.forEach((s, k) => {
+      const was = this.recipes[k];
+      if (was === undefined) return;
+      // 新成的；或者一套已经开了头的配方又凑上一样（头一样不报：每张牌都能给好几套配方"开个头"）
+      if (recipeProgressed(was, s)) out.push({ name: s.name, have: s.have, need: s.need, done: s.done, lost: false });
+      else if (was.done && !s.done) out.push({ name: s.name, have: s.have, need: s.need, done: false, lost: true });
+    });
+    return out;
+  }
+
+  /** 出营列阵时兵跑到哪了（0 = 还在兵营里，1 = 到了阵位） */
+  private musterRun(): number {
+    const m = this.muster;
+    if (m < 0) return 1;
+    if (m < MUSTER_OUT) return MUSTER_OUT_SHARE * (m / MUSTER_OUT);
+    return Math.min(1, MUSTER_OUT_SHARE + (1 - MUSTER_OUT_SHARE) * ((m - MUSTER_OUT) / MUSTER_MARCH));
   }
 
   /** 指着的格子、试放的结果、圈的颜色 */
@@ -321,7 +377,7 @@ export class Game implements HudHost {
         color = kind === 'merge' ? [1.2, 0.95, 0.3] : kind !== null ? [0.4, 1, 0.5] : this.hoverHex === this.dragging ? [1, 1, 1] : [1, 0.35, 0.3];
         const after = kind === null ? null : previewDrop(run, this.dragging, this.hoverHex);
         if (after !== null) {
-          this.preview = this.previewOf(ev, after, this.hoverHex, { upgrade: false, half: false, oriented: false, drop: kind });
+          this.preview = this.previewOf(ev, after, this.hoverHex, { upgrade: false, half: false, oriented: false, drop: kind, spoil: null, recipes: this.recipeNotes(boardAfterDrop(run, this.dragging, this.hoverHex), after) });
           this.previewEv = after;
         }
       } else if (card !== undefined && canPlace(run, this.selectedCard, this.hoverHex)) {
@@ -332,18 +388,29 @@ export class Game implements HudHost {
         const after = previewPlace(run, this.selectedCard, this.hoverHex, this.placeRot);
         if (after !== null) {
           color = [0.4, 1, 0.5];
-          this.preview = this.previewOf(ev, after, this.hoverHex, { upgrade: !fresh, half: !fresh && stackOnlyHalf(hx, card.level ?? 1), oriented, drop: null });
+          this.preview = this.previewOf(ev, after, this.hoverHex, { upgrade: !fresh, half: !fresh && stackOnlyHalf(hx, card.level ?? 1), oriented, drop: null, spoil: null, recipes: this.recipeNotes(boardAfterPlace(run, this.selectedCard, this.hoverHex, this.placeRot), after) });
           this.previewEv = after;
         }
       } else if (card !== undefined && (run.board.hexes[this.hoverHex]!.card === null || run.board.hexes[this.hoverHex]!.card === card.type)) color = [1, 0.35, 0.3];
     }
+    // 指着右上的一个对手：把"打赢它缴获的那张牌放到自己岛上"当场演出来（放哪一格、连锁和战力怎么变、配方凑到哪）
+    let spoilHex = -1;
+    if (build && this.hoverHex < 0 && this.dragging < 0 && this.spoilHover >= 0) {
+      const plan = this.plans[this.spoilHover] ?? null, info = this.spoils[this.spoilHover] ?? null;
+      if (plan !== null && info !== null) {
+        this.preview = this.previewOf(ev, plan.after, plan.hex, { upgrade: false, half: false, oriented: false, drop: null, spoil: { rival: this.spoilHover, type: plan.type, level: plan.level, replaces: plan.replaces }, recipes: info.recipes });
+        this.previewEv = plan.after;
+        spoilHex = plan.hex;
+        color = [1.3, 1.0, 0.35];
+      }
+    }
     const on = this.screen === 'build' && !this.scouting;
-    this.world.setCursor(on ? this.hoverHex : -1, on ? this.selectedHex : -1, color, on ? this.dragging : -1);
-    if ((before === null) !== (this.preview === null) || (before !== null && this.preview !== null && (before.hex !== this.preview.hex || before.dPower !== this.preview.dPower || before.dActs !== this.preview.dActs))) this.dirty = true;
+    this.world.setCursor(on ? (spoilHex >= 0 ? spoilHex : this.hoverHex) : -1, on ? this.selectedHex : -1, color, on ? this.dragging : -1);
+    if ((before === null) !== (this.preview === null) || (before !== null && this.preview !== null && (before.hex !== this.preview.hex || before.dPower !== this.preview.dPower || before.dActs !== this.preview.dActs || before.spoil?.rival !== this.preview.spoil?.rival || before.recipes.length !== this.preview.recipes.length))) this.dirty = true;
   }
 
   /** 指着 hex 试一下（试放一张牌，或者拖着一座建筑）：和现在比差多少 */
-  private previewOf(ev: Eval, after: Eval, hex: number, o: Pick<Preview, 'upgrade' | 'half' | 'oriented' | 'drop'>): Preview {
+  private previewOf(ev: Eval, after: Eval, hex: number, o: Pick<Preview, 'upgrade' | 'half' | 'oriented' | 'drop' | 'spoil' | 'recipes'>): Preview {
     const p = this.world.hexScreen(hex, this.cssW, this.cssH);
     const u = this.uiScale;
     const gained = new Set<Trait>();
@@ -372,11 +439,15 @@ export class Game implements HudHost {
       const show = this.previewEv ?? ev;
       const card = this.screen === 'build' && this.dragging < 0 ? run.hand[this.selectedCard] : undefined;
       const u = this.uiScale;
+      // 配方的牌子（凑了两样以上的、成了的）挂在各自的那一格上；今年要打的那个对手的牌缴获之后放哪，也标一下
+      const badges = new Map<number, RecipeNote[]>();
+      if (this.screen === 'build') for (const s of recipesShown(this.recipes)) badges.set(s.hex, [...(badges.get(s.hex) ?? []), { name: s.name, have: s.have, need: s.need, done: s.done, lost: false }]);
+      const spoilAt = this.screen === 'build' && this.previewEv === null ? this.plans[run.target]?.hex ?? -1 : -1;
       for (let i = 0; i < run.board.hexes.length; i++) {
         const h = run.board.hexes[i]!;
         const st = show.stats[i];
         const built = h.unlocked && h.card !== null;
-        if (!built && st == null) continue;
+        if (!built && st == null && i !== spoilAt) continue;
         // 王城的牌子挂在楼身上，不抬到头顶：抬高了会盖住它身后那一格（牌子挡点击）
         const p = this.world.hexScreen(i, this.cssW, this.cssH, i === 0 ? 1.15 : 0.95 + (built ? 0.1 * h.level : 0));
         const acts = this.screen === 'ritual' ? this.rite?.acts[i] ?? 0 : show.cascade.acts[i]!;
@@ -387,10 +458,12 @@ export class Game implements HudHost {
           stack: card !== undefined && built && h.card === card.type && canPlace(run, this.selectedCard, i),
           half: built && h.half === true,
           stackHalf: built && stackOnlyHalf(h, card?.level ?? 1),
+          recipes: this.previewEv === null ? badges.get(i) ?? [] : [],
+          spoil: i === spoilAt,
         });
       }
     }
-    const sig = chips.map((c) => `${c.hex}:${Math.round(c.x)},${Math.round(c.y)},${c.acts},${c.changed ? 1 : 0},${c.traits.join('')},${c.stack ? 1 : 0}${c.half ? 'h' : ''}${c.stackHalf ? 's' : ''}`).join('|');
+    const sig = chips.map((c) => `${c.hex}:${Math.round(c.x)},${Math.round(c.y)},${c.acts},${c.changed ? 1 : 0},${c.traits.join('')},${c.stack ? 1 : 0}${c.half ? 'h' : ''}${c.stackHalf ? 's' : ''}${c.spoil ? 'p' : ''}${c.recipes.map((r) => `${r.name}${r.have}${r.done ? 'd' : ''}`).join('')}`).join('|');
     if (sig !== this.chipSig) {
       this.chipSig = sig;
       this.chips = chips;
@@ -521,6 +594,9 @@ export class Game implements HudHost {
     this.toast = null;
     this.acc = 0;
     this.muster = -1;
+    this.musterBeat = 0;
+    this.spoilHover = -1;
+    this.book = false;
     this.endAt = -1;
     this.readyCue = false;
     this.world.clearBattle();
@@ -566,23 +642,43 @@ export class Game implements HudHost {
       if (lit > 0) this.sound.note(w);
       this.dirty = true;
     }
-    // 连锁演完了、兵的网格也搭好了：镜头压下去，两边的兵从各自的兵营出来跑到阵位（出营列阵）
+    // 连锁演完了、兵的网格也搭好了：出营列阵，三拍
+    const rate = this.paramSpeed * this.speed;
     if (this.muster < 0 && rite.t >= rite.duration && (this.world.warming === 0 || rite.t >= rite.duration + 1.5)) {
+      // 第一拍 出营：机位留在自己岛上，各座兵营往外出兵
       this.muster = 0;
-      this.world.setView('battle', run.target, false, 1.38);
-      this.sound.ambience(1);
-      this.say(`迎战${EMPIRE[run.rivals[run.target]!.empire].short}`, C.brass, 1.6);
+      this.musterBeat = 1;
+      this.world.camRate = Math.max(1, rate);
+      this.world.setView('muster', run.target);
+      this.sound.cue('muster');
+      this.say('出营', C.brass, 1.2);
       this.dirty = true;
     } else if (this.muster >= 0) {
-      this.muster += real * this.paramSpeed * this.speed;
-      // 列好了：吹号，开打
-      if (this.muster >= MUSTER_SECONDS) {
+      this.muster += real * rate;
+      this.world.camRate = Math.max(1, rate);
+      if (this.musterBeat === 1 && this.muster >= MUSTER_OUT) {
+        // 第二拍 进场：镜头摇到战场（拉远，两条阵线都收进来），两边的兵跑到阵位
+        this.musterBeat = 2;
+        this.world.setView('battle', run.target, false, MUSTER_WIDE);
+        this.sound.ambience(1);
+        this.say(`迎战${EMPIRE[run.rivals[run.target]!.empire].short}`, C.brass, 1.6);
+        this.dirty = true;
+      } else if (this.musterBeat === 2 && this.muster >= MUSTER_OUT + MUSTER_MARCH) {
+        // 第三拍 列阵：两军站定对峙，吹号
+        this.musterBeat = 3;
+        this.sound.cue('horn');
+        this.world.standoff(b);
+        this.say('两军列阵', C.brass, 0.9);
+        this.dirty = true;
+      } else if (this.muster >= MUSTER_SECONDS) {
+        // 开打：镜头推进去
         this.muster = -1;
+        this.musterBeat = 0;
+        this.world.camRate = 1;
         this.rite = null;
         this.ritual = null;
         this.screen = 'battle';
         this.world.setView('battle', run.target);
-        this.sound.cue('horn');
         this.dirty = true;
       }
     }
@@ -701,6 +797,15 @@ export class Game implements HudHost {
     switch (name) {
       case 'help':
         this.help = !this.help;
+        this.book = false;
+        this.sound.cue('click');
+        this.dirty = true;
+        return true;
+      case 'book':
+        // 配方册：有一局在玩、不在打仗的时候都能翻
+        if (run === null || this.screen === 'title' || this.screen === 'ritual' || this.screen === 'battle') return false;
+        this.book = !this.book;
+        this.help = false;
         this.sound.cue('click');
         this.dirty = true;
         return true;
@@ -741,6 +846,11 @@ export class Game implements HudHost {
         this.screen = 'title';
         this.run = null;
         this.ev = null;
+        this.book = false;
+        this.recipes = [];
+        this.spoils = [];
+        this.plans = [];
+        this.spoilHover = -1;
         this.scouting = false;
         this.chips = [];
         this.chipSig = '';
@@ -928,7 +1038,7 @@ export class Game implements HudHost {
         e.preventDefault();
         return;
       }
-      if (this.help) return;
+      if (this.help || this.book) return;
       // 岛上的格子：按下先记着，松手才算点；按住拖动一座建筑是合并 / 搬走 / 互换
       if (this.screen === 'build' && !this.scouting) this.down = { hex: hexAt(x, y), x, y };
       else if (this.screen === 'battle' && this.battle !== null && this.battle.sides[0].miracle >= 100) {
@@ -941,7 +1051,19 @@ export class Game implements HudHost {
     c.addEventListener('pointermove', (e) => {
       const [x, y] = pos(e);
       const over = this.ui.pointer({ type: 'move', id: e.pointerId, x, y, device: device(e), time: this.time });
-      if (this.screen !== 'build' || this.scouting || this.help) return;
+      if (this.screen !== 'build' || this.scouting || this.help || this.book) return;
+      // 指着右上的哪个对手：岛上亮出缴获它那张牌的去处
+      let sh = -1;
+      if (over && this.dragging < 0) for (let i = 0; i < 3; i++) {
+        const p = this.ui.find(`rival-${i}`);
+        if (p !== null && x >= p.x && x <= p.x + p.width && y >= p.y && y <= p.y + p.height) sh = i;
+      }
+      if (sh !== this.spoilHover) {
+        this.spoilHover = sh;
+        this.hoverHex = -1;
+        this.updatePreview();
+        this.dirty = true;
+      }
       const d = this.down, run = this.run;
       if (d !== null && this.dragging < 0 && d.hex > 0 && run !== null && Math.hypot(x - d.x, y - d.y) > 8) {
         const h = run.board.hexes[d.hex]!;
@@ -964,7 +1086,7 @@ export class Game implements HudHost {
       this.ui.pointer({ type, id: e.pointerId, x, y, device: device(e), time: this.time });
       const d = this.down;
       this.down = null;
-      if (this.screen !== 'build' || this.scouting || this.help) {
+      if (this.screen !== 'build' || this.scouting || this.help || this.book) {
         this.dragging = -1;
         return;
       }
@@ -980,8 +1102,9 @@ export class Game implements HudHost {
     c.addEventListener('pointercancel', up('cancel'));
     c.addEventListener('pointerleave', (e) => {
       this.ui.pointer({ type: 'move', id: e.pointerId, x: -1e4, y: -1e4, device: 'mouse', time: this.time });
-      if (this.hoverHex >= 0 && this.dragging < 0) {
+      if ((this.hoverHex >= 0 || this.spoilHover >= 0) && this.dragging < 0) {
         this.hoverHex = -1;
+        this.spoilHover = -1;
         this.updatePreview();
         this.dirty = true;
       }
@@ -1000,6 +1123,7 @@ export class Game implements HudHost {
 
   private cancel(): void {
     if (this.help) this.help = false;
+    else if (this.book) this.book = false;
     else if (this.demolishArmed >= 0) this.demolishArmed = -1;
     else if (this.dragging >= 0) {
       this.dragging = -1;
@@ -1020,8 +1144,9 @@ export class Game implements HudHost {
       return;
     }
     if (code === 'KeyH') return void this.act('help');
+    if (code === 'KeyB') return void this.act('book');
     if (code === 'Escape') return this.cancel();
-    if (this.help) return;
+    if (this.help || this.book) return;
     const run = this.run;
     if (this.screen === 'title') {
       if (code === 'Enter' || code === 'Space') this.act('start');
@@ -1047,7 +1172,7 @@ export class Game implements HudHost {
     } else if (this.screen === 'report') {
       if (code === 'Enter' || code === 'Space') this.act('next');
     } else if (this.screen === 'loot') {
-      const digit = /^Digit([1-3])$/.exec(code);
+      const digit = /^Digit([1-6])$/.exec(code);
       if (digit !== null) this.act('loot', Number(digit[1]) - 1);
     } else if (this.screen === 'end') {
       if (code === 'Enter') this.act('again');
@@ -1062,12 +1187,12 @@ export class Game implements HudHost {
         const run = this.run, b = this.battle, ev = this.ev;
         return {
           screen: this.screen, help: this.help, scouting: this.scouting, selectedCard: this.selectedCard, selectedHex: this.selectedHex, hoverHex: this.hoverHex, dragging: this.dragging,
-          mustering: this.mustering, preview: this.preview, placeRot: this.placeRot, demolishArmed: this.demolishArmed, chips: this.chips, ritual: this.ritual, toast: this.toast?.text ?? null, speed: this.speed,
+          mustering: this.mustering, musterBeat: this.musterBeat, book: this.book, recipes: this.recipes, spoils: this.spoils, spoilHover: this.spoilHover, preview: this.preview, placeRot: this.placeRot, demolishArmed: this.demolishArmed, chips: this.chips, ritual: this.ritual, toast: this.toast?.text ?? null, speed: this.speed,
           unlocked: this.meta.unlocked, best: this.meta.best, saved: this.meta.run !== null,
           run: run === null ? null : {
             empire: run.empire, diff: run.diff, phase: run.phase, year: run.year, wins: run.wins, losses: run.losses, hearts: run.hearts, gold: run.gold, oracle: run.oracle, tier: playerTier(run), target: run.target,
-            hand: run.hand.map((x) => x.type), redraws: run.redraws, redrawCost: redrawCost(run), expands: run.expands, loot: run.loot?.map((x) => x.type) ?? null,
-            rivals: run.rivals.map((x, i) => ({ empire: x.empire, walls: x.walls, tier: rivalTier(x), power: (this.rivalEv[i]?.power ?? 0) * DIFFICULTY[run.diff]!.stat })),
+            hand: run.hand.map((x) => x.type), redraws: run.redraws, redrawCost: redrawCost(run), expands: run.expands, loot: run.loot?.map((x) => x.type) ?? null, lootCards: run.loot, news: run.news ?? null,
+            rivals: run.rivals.map((x, i) => ({ empire: x.empire, walls: x.walls, tier: rivalTier(x), power: (this.rivalEv[i]?.power ?? 0) * DIFFICULTY[run.diff]!.stat, spoil: x.spoil ?? null })),
             hexes: run.board.hexes.map((h, i) => ({ terrain: h.terrain, unlocked: h.unlocked, card: h.card, level: h.level, half: h.half === true, rot: h.rot, buildable: buildable(h), upgradeCost: Number.isFinite(upgradeCost(run, i)) ? upgradeCost(run, i) : null, refund: demolishRefund(run, i) })),
           },
           ev: ev === null ? null : {

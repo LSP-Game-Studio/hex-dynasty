@@ -226,6 +226,9 @@ export interface Rival {
   walls: number;
   /** 攒着的不到一张的牌 */
   bank: number;
+  /** 今年打赢它缴获哪一张专属牌（年初就定下、摆在明处）；大胜时多给挑的那一张 */
+  spoil?: CardType;
+  spoil2?: CardType;
 }
 export function rivalTier(rv: Rival): number {
   return tierOf(rv.oracle);

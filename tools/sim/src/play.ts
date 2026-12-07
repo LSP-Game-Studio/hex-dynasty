@@ -61,6 +61,16 @@ export interface Summary {
   /** 一局平均：换牌、升级、扩地各花多少金币；换几次牌、花金币升几级、拆几座、挪几步 */
   spend: number[];
   counts: number[];
+  /** 第 3、6、9、12 年开战时岛上别国的专属建筑平均几座；第 12 年一座都没有的局占多少（打到第 12 年的局里） */
+  foreignAt: number[];
+  foreignNone12: number;
+  /** 一局里至少成过一套配方的局占多少；一局平均成过几套（不重样）；各套配方成过的局占多少 */
+  recipeAny: number;
+  recipeKinds: number;
+  recipeShare: Record<string, number>;
+  /** 赢的仗里大胜、胜、险胜各占多少；输的仗里惜败占多少 */
+  grades: number[];
+  nearShare: number;
 }
 
 const mean = (a: number[]): number => (a.length === 0 ? NaN : a.reduce((s, x) => s + x, 0) / a.length);
@@ -131,5 +141,16 @@ export function summarize(logs: RunLog[]): Summary {
     earned: mean(logs.map((l) => l.earned)),
     spend: [mean(logs.map((l) => l.spend.redraw)), mean(logs.map((l) => l.spend.upgrade)), mean(logs.map((l) => l.spend.expand))],
     counts: [mean(logs.map((l) => l.spend.redraws)), mean(logs.map((l) => l.spend.upgrades)), mean(logs.map((l) => l.spend.demolished)), mean(logs.map((l) => l.spend.moves))],
+    foreignAt: [3, 6, 9, 12].map((y) => mean(fights.filter((f) => f.year === y).map((f) => f.foreign))),
+    foreignNone12: (() => { const f = fights.filter((x) => x.year === 12); return f.filter((x) => x.foreign === 0).length / Math.max(1, f.length); })(),
+    recipeAny: logs.filter((l) => l.fights.some((f) => f.recipes.length > 0)).length / logs.length,
+    recipeKinds: mean(logs.map((l) => new Set(l.fights.flatMap((f) => f.recipes)).size)),
+    recipeShare: (() => {
+      const out: Record<string, number> = {};
+      for (const l of logs) for (const k of new Set(l.fights.flatMap((f) => f.recipes))) out[k] = (out[k] ?? 0) + 1 / logs.length;
+      return out;
+    })(),
+    grades: (['crush', 'win', 'narrow'] as const).map((g) => wonFights.filter((f) => f.grade === g).length / Math.max(1, wonFights.length)),
+    nearShare: (() => { const lost = fights.filter((f) => !f.won); return lost.filter((f) => f.grade === 'near').length / Math.max(1, lost.length); })(),
   };
 }

@@ -36,6 +36,22 @@ describe('验收的方向', () => {
     expect(s.goldAt[2]).toBeLessThan(300);
     expect(s.spent).toBeGreaterThan(0.7);
   });
+  it('认真摆的会去拿别国的牌、凑得出配方；赢的仗分得出大胜、胜、险胜', () => {
+    const s = summarize(runs('qin', GREEDY, 16));
+    // 第 6、9 年岛上别国的专属建筑平均不止一两座；多数局第 12 年岛上还有
+    expect(s.foreignAt[1]).toBeGreaterThan(1.5);
+    expect(s.foreignAt[2]).toBeGreaterThan(1.5);
+    expect(s.foreignNone12).toBeLessThan(0.3);
+    expect(s.recipeAny).toBeGreaterThan(0.15);
+    expect(s.grades[0]! + s.grades[1]! + s.grades[2]!).toBeCloseTo(1, 6);
+    expect(s.grades[0]).toBeGreaterThan(0.1);
+    const c = summarize(runs('egypt', CASUAL, 16));
+    expect(c.grades[2]).toBeGreaterThan(0.05);
+  });
+  it('每套配方摆成了都比"把别国那几样换成校场"强（大一点的岛上）', async () => {
+    const { recipeValue } = await import('./recipes');
+    for (const key of ['undead', 'deathless', 'stormbow']) expect(recipeValue(key, true, 120, 80).worth.power, key).toBeGreaterThan(1);
+  });
   it('同一个种子同一局', () => {
     expect(playRun(4242, 'qin', 1, COMBO)).toEqual(playRun(4242, 'qin', 1, COMBO));
   });

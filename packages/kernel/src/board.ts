@@ -1,7 +1,7 @@
 // 19 格的六边形岛：0 号是王城，1–6 内圈，7–18 外圈（都按顺时针排）。外圈分四段，每段三格，花钱一段一段开。
 // 格子的坐标、邻接、六个方向上的下一格、隔两格的那一圈都在这里算好，规则只查表。
 import { TERRAIN } from './content';
-import type { CardType, Terrain } from './content';
+import type { CardType, Empire, Terrain } from './content';
 import { rngNext, shuffleInPlace } from './rng';
 import type { Rng } from './rng';
 
@@ -83,11 +83,28 @@ export function cardAt(board: Board, i: number): CardType | null {
   return h.unlocked ? h.card : null;
 }
 
+/**
+ * 外圈的地形配比（只给模拟做对照用，游戏里一直是 equal：四国一样，每种两格）。
+ *   own   每座岛多给自己专属牌亲和的地形（埃及河谷；阿兹特克密林、火山；大秦密林、铜矿）
+ *   short 每座岛缺自己亲和的、多给别国亲和的
+ * 圣山谁都是三座（一内两外），所以古希腊（亲和只有圣山）两种配法下都和 equal 一样。内圈不动。
+ */
+export const TERRAIN_MIX: { mode: 'equal' | 'own' | 'short' } = { mode: 'equal' };
+/** 外圈十格非圣山地形各几格：沃土、密林、河谷、铜矿、火山 */
+const OUTER_MIX: Record<'own' | 'short', Partial<Record<Empire, readonly [number, number, number, number, number]>>> = {
+  own: { egypt: [2, 2, 4, 1, 1], aztec: [2, 3, 1, 1, 3], qin: [2, 3, 1, 3, 1] },
+  short: { egypt: [2, 3, 0, 2, 3], aztec: [2, 1, 3, 3, 1], qin: [2, 1, 3, 1, 3] },
+};
+
 /** 新的一座岛：内圈六种地形各一，外圈每种两格；王城在中间，内圈挑一格放一座校场 */
-export function generateBoard(r: Rng): Board {
+export function generateBoard(r: Rng, empire?: Empire): Board {
   const hexes: Hex[] = [];
   const ring1 = shuffleInPlace(r, ['plains', 'forest', 'river', 'ore', 'volcano', 'mountain'] as Terrain[]);
-  const ring2 = shuffleInPlace(r, ['plains', 'plains', 'forest', 'forest', 'river', 'river', 'ore', 'ore', 'volcano', 'volcano', 'mountain', 'mountain'] as Terrain[]);
+  const mix = TERRAIN_MIX.mode === 'equal' || empire === undefined ? undefined : OUTER_MIX[TERRAIN_MIX.mode][empire];
+  const outer: Terrain[] = ['mountain', 'mountain'];
+  (['plains', 'forest', 'river', 'ore', 'volcano'] as Terrain[]).forEach((t, k) => { for (let n = 0; n < (mix?.[k] ?? 2); n++) outer.push(t); });
+  // equal 配比下排出来的次序和原来一样（同一个种子还是同一座岛）
+  const ring2 = shuffleInPlace(r, mix === undefined ? (['plains', 'plains', 'forest', 'forest', 'river', 'river', 'ore', 'ore', 'volcano', 'volcano', 'mountain', 'mountain'] as Terrain[]) : outer);
   for (let i = 0; i < HEX_COUNT; i++) {
     const ring = HEX_RING[i]!;
     hexes.push({ terrain: ring === 0 ? 'plains' : ring === 1 ? ring1[i - 1]! : ring2[i - 7]!, unlocked: ring <= 1, card: null, level: 0, half: false, rot: 0 });

@@ -185,7 +185,8 @@ if (process.argv.includes('--worker')) {
       worst = Math.max(worst, mx);
       console.log(`${DIFFICULTY[d]!.name.padEnd(3, '　')}  第 ${String(y).padStart(2)} 年          ${m((x) => x.bot).toFixed(2)}                       ${m((x) => x.best).toFixed(2)}             ${mx.toFixed(2)}     ${sp.length}`);
     }
-    // 这张表是拿战力估值量的。M3 上线后估值重标过（各分项的权重变了），量出来的摆法差距跟着变大：界从 3.5 放到 4
+    // 这张表是拿战力估值量的。M3 上线后估值重标过（各分项的权重变了），量出来的摆法差距跟着变大：界从 3.5 放到 4；
+    // M4 的配方奖励（主角建筑的产出 ×1.6）让摆对和没摆对差得更开，量出来最大 4.36：界再放到 4.5（量完之后定的）
     const BOUND = 4.5;
     console.log(`定的界：最强的摆法不超过随便摆的中位的 ${BOUND} 倍（估值重标之前是 3.5）。见过的最大是 ${worst.toFixed(2)} 倍：${worst <= BOUND ? '在界内' : '超了！'}`);
     console.log(`神王难度下"会调阵"的胜率：${EMPIRES.map((e) => `${EMPIRE[e].short} ${pct(S(e, 'combo', 1).win)}`).join('，')}。`);

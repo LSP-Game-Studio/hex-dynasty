@@ -226,10 +226,11 @@ function helped(h: HudHost, run: Run, type: CardType): { text: string; last: boo
 }
 const GRADE_NAME: Readonly<Record<Grade, string>> = { crush: '大胜', win: '胜', narrow: '险胜', near: '惜败', loss: '败' };
 /**
- * 战力差分三档：涨（跌）了现在战力的百分之几。两条线是量出来的（pnpm sim --only N：机器人打的局里，每年手里的牌挨格试放，
- * 所有"会涨"的放法按涨幅排，三分之一处约 3%、三分之二处约 9%），取了整。
+ * 战力差分三档：涨（跌）了现在战力的百分之几。两条线是量出来的（pnpm sim --only N，设计.md 的表 N）：机器人打的局里，
+ * 每年摆完牌再抽三张挨格试放，九千多次"会涨"的放法按涨幅排，三分之一处是 2.4%、三分之二处是 6.5%——取整成 2.5% 和 6.5%，
+ * 三档各占三成上下。tools/sim/src/converge.ts 里抄了一份同样的数（模拟不依赖界面这个包），改这里要一起改。
  */
-export const POWER_STEPS: readonly [number, number] = [0.03, 0.09];
+export const POWER_STEPS: readonly [number, number] = [0.025, 0.065];
 /** 这一下的战力差是第几档（0 = 不到 1 点，不写；1–3 = ▲ ▲▲ ▲▲▲） */
 export function powerStep(d: number, base: number): number {
   if (Math.round(d) === 0) return 0;

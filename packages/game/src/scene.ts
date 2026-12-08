@@ -1167,9 +1167,26 @@ export class World {
     this.r.shadow.bounds = { min: [target[0] - half, -0.5, target[2] - half], max: [target[0] + half, 5, target[2] + half] };
     this.applyCamera(1);
   }
-  /** 沙盘的地形（验收用：高度、离战场多远） */
-  get terrain(): LandTerrain | null {
-    return this.land.terrain;
+  /** 沙盘铺成什么样了（验收用）：三条战场和三座城脚下是不是平的、最高和最低各多少、按哪四个帝国铺的 */
+  landProbe(): { flat: boolean; peak: number; low: number; empires: string[] } | null {
+    const t: LandTerrain | null = this.land.terrain;
+    if (t === null) return null;
+    let flat = true, peak = 0, low = 0;
+    for (let k = 0; k < 3; k++) {
+      for (let fx = 0; fx <= L; fx += 1) for (let fz = -TUNE.fieldHalf; fz <= TUNE.fieldHalf; fz += 1) {
+        const [x, z] = this.fieldToWorld(k, fx, fz);
+        if (t.height(x, z) !== 0) flat = false;
+      }
+      const [cx, cz] = this.rivalCenter(k);
+      if (t.height(cx, cz) !== 0 || t.height(cx + 5, cz) !== 0) flat = false;
+    }
+    for (let x = -40; x <= 40; x += 1) for (let z = -55; z <= 7; z += 1) {
+      if (t.edgeDist(x, z) < 0) continue;
+      const h = t.height(x, z);
+      peak = Math.max(peak, h);
+      low = Math.min(low, h);
+    }
+    return { flat, peak, low, empires: [t.player, ...t.rivals] };
   }
 
   /** 画面上现在有多少个兵的实例（验收用） */

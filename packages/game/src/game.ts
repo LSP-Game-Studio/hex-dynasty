@@ -79,6 +79,8 @@ export interface GameApi {
   fieldScreen(fx: number, fz: number): { x: number; y: number };
   /** 手里第 card 张牌能不能放到 hex */
   canPlace(card: number, hex: number): boolean;
+  /** 沙盘铺成什么样了（验收用）：战场和城脚下平不平、最高最低各多少、按哪四个帝国铺的；还没铺是 null */
+  land(): { flat: boolean; peak: number; low: number; empires: string[] } | null;
   /** 画面的读数：最近 120 帧的帧时间、绘制次数、实例数 */
   perf(): { frameMs: number; worstMs: number; cpuMs: number; gpuMs: number | null; drawCalls: number; instances: number; triangles: number; units: number; troops: World['troopStats'] };
   cheat: {
@@ -1313,6 +1315,7 @@ export class Game implements HudHost {
         return this.world.fieldScreen(fx, fz, this.cssW, this.cssH);
       },
       canPlace: (card, hex) => this.run !== null && canPlace(this.run, card, hex),
+      land: () => this.world.landProbe(),
       perf: () => {
         const f = this.frameMs.slice().sort((a, b) => a - b);
         const s = this.r.stats;

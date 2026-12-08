@@ -55,4 +55,28 @@ describe('验收的方向', () => {
   it('同一个种子同一局', () => {
     expect(playRun(4242, 'qin', 1, COMBO)).toEqual(playRun(4242, 'qin', 1, COMBO));
   });
+  it('赢下来的岛：指纹不看转向和镜像；量得出"一样几成"和哪些建筑、哪些相邻关系几乎每局都有；试放的战力差量得出来', async () => {
+    const { POWER_STEPS, converge, hoverDeltas, wonIslands } = await import('./converge');
+    const a = wonIslands('greece', GREEDY, 14, 0), b = wonIslands('greece', GREEDY, 14, 0);
+    expect(a).toEqual(b);
+    expect(a.sigs.length).toBeGreaterThan(8);
+    const c = converge(a.sigs);
+    expect(c.won).toBe(a.sigs.length);
+    for (const x of [c.comp.alike, c.adj.alike, c.comp.top1, c.comp.top3]) {
+      expect(x).toBeGreaterThan(0);
+      expect(x).toBeLessThanOrEqual(1);
+    }
+    // 建筑清单比相邻关系像（同样的建筑，摆法各不相同）；几乎每局都有的建筑至少有三样
+    expect(c.comp.alike).toBeGreaterThan(c.adj.alike);
+    expect(c.always.length).toBeGreaterThanOrEqual(3);
+    // 完全一样的两座岛：十成一样、只有一种
+    const twin = converge([a.sigs[0]!, { ...a.sigs[0]!, seed: 1 }, { ...a.sigs[0]!, seed: 2 }]);
+    expect(twin.comp.distinct).toBe(1);
+    expect(twin.comp.alike).toBe(1);
+    expect(twin.adj.top1).toBe(1);
+    const d = hoverDeltas('qin', GREEDY, 4, 0);
+    expect(d.length).toBeGreaterThan(50);
+    expect(d.filter((x) => x > 0).length).toBeGreaterThan(d.length / 2);
+    expect(POWER_STEPS[0]).toBeLessThan(POWER_STEPS[1]);
+  });
 });

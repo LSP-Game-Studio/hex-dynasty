@@ -12,6 +12,8 @@
 //   F 五套招牌连锁：摆好的阵型，核对脉冲、词条、召出来的东西，各截仪式和开战两张
 //   G 结局：只差最后一仗的局，打赢 → 天下一统、解锁下一档难度
 //   H 后期的大场面：两边各长十几年、步兵再乘四倍凑满一边 150 个，开战，量帧时间
+//   J 沙盘（战场是平的、有山有水、按四个帝国铺）；?hover=exact 的浮窗是改之前的那一版
+//   浮窗和战报的新东西夹在 B、C 里：浮窗头一行说后果、战力差是箭头（按住 Alt 出数）；战报的兵力账、出兵最多的几路
 // 每一步对一下状态（window.__game.state()），关键画面截图到 apps/web/qa/out/。
 // 调试接口只用来摆场面（cheat.hand 给指定的牌、cheat.win / lose 定输赢、cheat.grow 快进、cheat.preset 摆阵）；操作本身走的是真实的输入。
 // 兵的造型和动作另有三个只截图、不断言的脚本：troops.mjs（阅兵）、motion.mjs（放慢了连拍）、muster.mjs（出营列阵四拍）。
@@ -156,7 +158,19 @@ try {
   s = await st();
   q.check('指着校场旁边：预览说连锁 +2、战力涨', s.preview !== null && s.preview.hex === near[0] && s.preview.dActs === 2 && s.preview.dPower > 0, JSON.stringify(s.preview));
   q.check('校场头顶的牌子：⚡×2，标着"变了"；王城头顶也多了一块', s.chips.some((c) => c.hex === barracks && c.acts === 2 && c.changed) && s.chips.some((c) => c.hex === 0 && c.acts === 1 && c.changed) && (await probe(`acts-${barracks}`)) !== null && (await probe('acts-0')) !== null);
+  // 浮窗：头一行说后果（多了几个兵），战力差只给箭头；按住 Alt 才出精确的数，松开又收回去
+  let what = await probe('preview-what'), pw = await probe('preview-power');
+  q.check('浮窗头一行写的是后果（多了哪种兵），战力差是箭头、没有数字', what !== null && /^＋\d+ /.test(what.text ?? '') && pw !== null && /^▲{1,3}$/.test(pw.text ?? ''), `${what?.text} / ${pw?.text}`);
   await shot('04-preview-chain');
+  await q.page.keyboard.down('AltLeft');
+  await sleep(200);
+  pw = await probe('preview-power');
+  q.check('按住 Alt：箭头后面跟上精确的战力差，和算出来的一样', pw !== null && (pw.text ?? '').replace(/^▲{1,3} /, '') === `+${Math.round(s.preview.dPower).toLocaleString('en-US')}`, `${pw?.text} / ${s.preview.dPower}`);
+  await shot('04b-preview-alt');
+  await q.page.keyboard.up('AltLeft');
+  await sleep(200);
+  pw = await probe('preview-power');
+  q.check('松开 Alt：又只剩箭头', pw !== null && /^▲{1,3}$/.test(pw.text ?? ''), pw?.text);
   if (far.length > 0) {
     await q.hoverHex(far[0], 300);
     q.check('指着离校场远的空地：只点亮王城（连锁 +1）', (await st()).preview.dActs === 1);
@@ -450,9 +464,15 @@ try {
   const rivalsBefore = JSON.stringify((await st()).run.rivals.map((r) => r.power));
   await engageLater('11-');
   await shot('11b-small-flags');
+  const powerBeforeLoss = (await st()).ev.power, rivalPowerBeforeLoss = (await st()).run.rivals[(await st()).run.target].power;
   await finish('lose');
   s = await st();
   q.check('输了：战报写着败（对手几乎没掉血），掉一颗心', s.report.won === false && s.report.grade === 'loss' && s.run.hearts === 2 && (await probe('report-standing')) !== null && (await probe('report-left')) !== null);
+  // 战报上的兵力账：兵 + 建筑的火力 = 开战前界面上的战力（两边都是）；输了写着对手还剩多少、相当于你战前兵力的百分之几
+  let rp = s.report.power, need = await probe('report-need');
+  q.check('战报的兵力账：兵 + 建筑火力 = 开战前的战力（己方、对手）；己方的兵打光了', rp !== undefined && Math.abs(rp.troops[0] + rp.fire[0] - powerBeforeLoss) < 1e-6 && Math.abs(rp.troops[1] + rp.fire[1] - rivalPowerBeforeLoss) < 1e-6 && rp.left[0] === 0 && rp.left[1] > 0 && (await probe('report-power-0')) !== null && (await probe('report-power-1')) !== null && (await probe('report-split')) !== null, JSON.stringify(rp));
+  q.check('输了：写着对手还剩多少兵、相当于你战前兵力的百分之几', need !== null && /^对手还剩 [\d,]+，相当于你战前兵力的 \d+%。$/.test(need.text ?? ''), need?.text);
+  q.check('战报列着出兵最多的几路：哪座建筑、出了多少、还剩多少、打掉多少', s.report.squads.length >= 1 && s.report.squads.length <= 3 && s.report.squads.every((x) => x.card !== null && x.left <= x.sent) && /^出 [\d,]+ · 剩 [\d,]+ · 打掉 [\d,]+$/.test((await probe('report-squad-0'))?.text ?? ''), JSON.stringify(s.report.squads));
   await shot('12-report-lost');
   await q.key('Enter', 600);
   s = await st();
@@ -469,6 +489,8 @@ try {
   await finishWith(0, 1);
   s = await st();
   q.check('大胜：战报写着大胜，对手只少一道墙', s.report.won === true && s.report.grade === 'crush' && s.report.standing[1] === 0 && s.run.rivals[s.report.rival].walls === walls - 1 && (await probe('report-grade')) !== null, JSON.stringify(s.report));
+  rp = s.report.power;
+  q.check('大胜的战报：对手的兵还剩 0，己方还剩的不比战前多出一截；没有"对手还剩多少"那一句', rp !== undefined && rp.left[1] === 0 && rp.left[0] > 0 && rp.left[0] <= rp.troops[0] * 1.5 && (await probe('report-need')) === null && /还剩 0$/.test((await probe('report-power-1'))?.text ?? ''), JSON.stringify(rp));
   await shot('12b-report-crush');
   await q.key('Enter', 600);
   s = await st();
@@ -687,6 +709,26 @@ try {
   await shot('18-late-battle');
   await sleep(4000);
   await shot('19-late-battle-2');
+  // ───── J 沙盘；改之前的浮窗（?hover=exact）─────
+  await q.open('fresh=1&mute=1&seed=7&hover=exact');
+  await q.startRun(800);
+  const land = await q.page.evaluate(() => window.__game.land());
+  q.check('沙盘铺好了：三条战场和三座城脚下是平的，战场之外有山（两米以上）有水，按自己和三个对手的帝国铺', land !== null && land.flat === true && land.peak > 2 && land.low < -0.3 && land.empires.length === 4 && new Set(land.empires).size === 4, JSON.stringify(land));
+  await q.cheat('camera', [0, 0, -22], 62, 0, 118);
+  await sleep(800);
+  await shot('20-land-overview');
+  await q.cheat('camera', [0, 0, -20], 32, 28, 96);
+  await sleep(800);
+  await shot('20b-land-oblique');
+  // 侦察一下再回来：机位回到建造
+  await q.key('KeyS', 1200);
+  await shot('20c-land-scout');
+  await q.key('KeyS', 900);
+  s = await st();
+  const bk = hexOf(s, 'barracks');
+  await q.hoverHex(neighbors(bk).filter((i) => empties(s).includes(i))[0], 400);
+  q.check('?hover=exact：浮窗是改之前的那一版（没有头一行的后果、没有箭头），对手那一行写的是精确的战力差', (await probe('preview')) !== null && (await probe('preview-what')) === null && (await probe('preview-power')) === null && /战力 [+−][\d,]+/.test((await probe(`spoil-plan-${s.run.target}`))?.text ?? ''), (await probe(`spoil-plan-${s.run.target}`))?.text);
+  await shot('20d-float-classic');
   q.check('控制台没有报错', q.problems.filter((p) => p.startsWith('[')).length === 0, q.problems.filter((p) => p.startsWith('[')).join(' | '));
 } catch (e) {
   q.check('脚本没跑完', false, e.stack ?? String(e));

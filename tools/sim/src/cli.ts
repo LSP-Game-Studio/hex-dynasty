@@ -1,4 +1,4 @@
-// pnpm sim [每格多少局] [--only A,B,…] [--jobs n]：把验收表（A–L）打出来（docs/设计.md 里的数就是从这里抄的）。
+// pnpm sim [每格多少局] [--only A,B,…] [--jobs n]：把验收表（A–N）打出来（docs/设计.md 里的数就是从这里抄的）。
 // 每一格 = 一个帝国 × 一种打法 × 一档难度，跑 n 局整局；格子分给几个子进程并行跑。
 import { fork } from 'node:child_process';
 import { cpus } from 'node:os';
@@ -7,6 +7,8 @@ import { DIFFICULTY, EMPIRE, EMPIRES, MAX_ACTS, NO_TRAITS, RECIPES, TERRAIN_MIX,
 import type { Empire, Eval, Squad } from '@hex/kernel';
 import { ARMY, CASUAL, COMBO, GOLD, GREEDY, NOTHING, ORACLE, RANDOM, playRun } from './bot';
 import type { Policy } from './bot';
+import { POWER_STEPS, converge, hoverDeltas, wonIslands } from './converge';
+import type { Converge } from './converge';
 import { layoutSpread } from './layout';
 import { recipeValue } from './recipes';
 import { runs, summarize } from './play';
@@ -78,6 +80,10 @@ function spreads(e: Empire, n: number, diff: number): Spread[] {
 if (process.argv.includes('--worker')) {
   process.on('message', (m: { cell: Cell; n: number }) => {
     if (m.cell.p === 'spread') process.send!({ key: key(m.cell), spread: spreads(m.cell.e, Math.max(6, Math.round(m.n / 12)), m.cell.diff) });
+    else if (m.cell.p.startsWith('layout:')) {
+      const w = wonIslands(m.cell.e, POLICIES[m.cell.p.slice(7)]!, m.n, m.cell.diff);
+      process.send!({ key: key(m.cell), converge: converge(w.sigs) });
+    } else if (m.cell.p.startsWith('delta:')) process.send!({ key: key(m.cell), deltas: hoverDeltas(m.cell.e, POLICIES[m.cell.p.slice(6)]!, Math.max(8, Math.round(m.n / 8)), m.cell.diff) });
     else {
       const [p, tweak] = m.cell.p.split('@');
       const undo = tweak !== undefined ? TWEAK[tweak]!() : undefined;
@@ -110,8 +116,13 @@ if (process.argv.includes('--worker')) {
   if (want('J')) { need('casual'); need('greedy'); need('combo', 1); need('casual@nograde'); need('greedy@nograde'); need('combo@nograde', 1, half); need('casual@norecipe'); need('combo@norecipe', 1, half); }
   if (want('K')) { need('casual'); need('combo', 1); for (const t of ['own', 'short']) { need(`casual@${t}`); need(`combo@${t}`, 1, half); } }
 
+  if (want('M')) { need('layout:greedy', 0); need('layout:combo', 1); }
+  if (want('N')) { need('delta:greedy', 0); need('delta:combo', 1); }
+
   const out = new Map<string, Summary>();
   const spreadOut = new Map<string, Spread[]>();
+  const convOut = new Map<string, Converge>();
+  const deltaOut = new Map<string, number[]>();
   const t0 = Date.now();
   if (cells.length > 0) await new Promise<void>((done) => {
     let next = 0, live = 0;
@@ -127,9 +138,11 @@ if (process.argv.includes('--worker')) {
         }
         w.send({ cell: cells[next++]!, n });
       };
-      w.on('message', (m: { key: string; s?: Summary; spread?: Spread[] }) => {
+      w.on('message', (m: { key: string; s?: Summary; spread?: Spread[]; converge?: Converge; deltas?: number[] }) => {
         if (m.s !== undefined) out.set(m.key, m.s);
         if (m.spread !== undefined) spreadOut.set(m.key, m.spread);
+        if (m.converge !== undefined) convOut.set(m.key, m.converge);
+        if (m.deltas !== undefined) deltaOut.set(m.key, m.deltas);
         feed();
       });
       feed();
@@ -349,5 +362,45 @@ if (process.argv.includes('--worker')) {
       };
       console.log(`${r.name.padEnd(6, '　')}      ${cell(false)} |      ${cell(true)}`);
     }
+  }
+  if (want('M')) {
+    console.log('\n== M 赢下来的岛收敛到几种摆法（只在模拟里量；不改规则）==');
+    console.log('取每一局最后一仗开打前的岛，只看赢了的局。两个指纹都不看转了多少度、镜像没有、地形怎么摆、建筑几级：');
+    console.log('  建筑清单 = 岛上每种建筑几座（不含王城）；相邻关系 = 岛上哪两种建筑挨着（一对只记一次）。');
+    console.log('  一样几成 = 随便两座赢下来的岛，清单（或相邻关系）有几成是相同的（交 ÷ 并）。括号里是把局按单双号分成两半各量一遍的数。');
+    console.log('帝国 · 打法（难度）          赢的局 | 建筑清单：不同的  最常见一种  前三种  一样几成（两半）        | 相邻关系：不同的  最常见一种  一样几成（两半）');
+    const p2 = (x: number): string => (Number.isFinite(x) ? `${(x * 100).toFixed(0)}%` : '—');
+    for (const [label, p, d] of [['认真摆（标准）', 'layout:greedy', 0], ['会调阵（神王）', 'layout:combo', 1]] as const) {
+      for (const e of EMPIRES) {
+        const c = convOut.get(key({ e, p, diff: d }))!;
+        console.log(`${name(e)} ${label}   ${String(c.won).padStart(4)} / ${n} |        ${String(c.comp.distinct).padStart(4)}        ${p2(c.comp.top1).padStart(4)}     ${p2(c.comp.top3).padStart(4)}（${p2(c.halves.compTop3[0])} / ${p2(c.halves.compTop3[1])}）   ${p2(c.comp.alike).padStart(4)}（${p2(c.halves.compAlike[0])} / ${p2(c.halves.compAlike[1])}） |        ${String(c.adj.distinct).padStart(4)}        ${p2(c.adj.top1).padStart(4)}     ${p2(c.adj.alike).padStart(4)}（${p2(c.halves.adjAlike[0])} / ${p2(c.halves.adjAlike[1])}）`);
+      }
+    }
+    console.log('九成以上赢下来的岛上都有的建筑；八成以上都有的相邻关系：');
+    for (const [label, p, d] of [['认真摆（标准）', 'layout:greedy', 0], ['会调阵（神王）', 'layout:combo', 1]] as const) {
+      for (const e of EMPIRES) {
+        const c = convOut.get(key({ e, p, diff: d }))!;
+        console.log(`${name(e)} ${label}  都有：${c.always.join('、') || '（没有）'}`);
+        console.log(`${''.padEnd(5, '　')} ${''.padEnd(7, '　')}  挨着：${c.pairs.join('、') || '（没有）'}`);
+      }
+    }
+  }
+  if (want('N')) {
+    console.log('\n== N 试放一张牌，战力涨（跌）现在的百分之几（界面上的三档箭头照这个划线）==');
+    console.log('机器人每年摆完牌、开打之前，再从牌堆里抽三张，每张在能放的格子上挨个试放（有朝向的取最好的朝向，和界面的预览一样）；不到 1 点的不算。');
+    const q = (a: number[], f: number): number => (a.length === 0 ? NaN : a[Math.min(a.length - 1, Math.floor(a.length * f))]!);
+    const row = (label: string, list: number[]): void => {
+      const up = list.filter((x) => x > 0).sort((a, b) => a - b), down = list.filter((x) => x < 0).map((x) => -x).sort((a, b) => a - b);
+      const pc = (x: number): string => (Number.isFinite(x) ? `${(x * 100).toFixed(1)}%` : '—').padStart(6);
+      const band = (lo: number, hi: number): string => `${((up.filter((x) => x >= lo && x < hi).length / Math.max(1, up.length)) * 100).toFixed(0)}%`.padStart(4);
+      console.log(`${label.padEnd(9, '　')} ${String(list.length).padStart(7)}   ${((up.length / Math.max(1, list.length)) * 100).toFixed(0).padStart(3)}%   ${pc(q(up, 1 / 3))} ${pc(q(up, 0.5))} ${pc(q(up, 2 / 3))} ${pc(q(up, 0.9))}   ${band(0, POWER_STEPS[0])} ${band(POWER_STEPS[0], POWER_STEPS[1])} ${band(POWER_STEPS[1], 99)}   ${pc(q(down, 0.5))}`);
+    };
+    console.log('打法（难度）        试放次数  会涨的   涨幅：三分之一处  中位  三分之二处  九成处   落在 ▲ / ▲▲ / ▲▲▲ 的各占   会跌的：中位');
+    const all0 = EMPIRES.flatMap((e) => deltaOut.get(key({ e, p: 'delta:greedy', diff: 0 })) ?? []);
+    const all1 = EMPIRES.flatMap((e) => deltaOut.get(key({ e, p: 'delta:combo', diff: 1 })) ?? []);
+    row('认真摆（标准）', all0);
+    row('会调阵（神王）', all1);
+    row('合计', [...all0, ...all1]);
+    console.log(`界面上的两条线：涨（跌）不到 ${POWER_STEPS[0] * 100}% 一个箭头，${POWER_STEPS[0] * 100}%–${POWER_STEPS[1] * 100}% 两个，${POWER_STEPS[1] * 100}% 以上三个（packages/game/src/hud.ts 的 POWER_STEPS）。`);
   }
 }

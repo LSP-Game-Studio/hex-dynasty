@@ -1,5 +1,5 @@
 // 看沙盘：起游戏，把板从各个机位各截一张，不做断言。调地形和摆件时反复跑它。
-//   全景（高处俯视整块板）、建造、侦察三座敌城、三条大道各一张"从自己军队身后顺着进攻方向看"（出营的机位）和一张真的开战。
+//   全景（高处俯视整块板）、斜看、建造、侦察三座敌城；三条大道各一张空的（顺着大道看过去）、出营列阵的三拍、开战。
 // 用法：node apps/web/qa/land.mjs [帝国] [--size 1600x900] [--out 目录] [--quick]（--quick 只截全景和建造）
 import { copyFileSync, mkdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -41,16 +41,20 @@ try {
       await q.key('KeyS', 1400);
       await shot(`1${k}-scout`);
       await q.key('KeyS', 900);
-      // 出营的机位：自己军队的身后上方，顺着进攻方向看
+      // 从自己城区身后顺着这条大道看过去（空的，没有兵）：路、路肩、远处的敌城和地标
       const a = (DEG[k] * Math.PI) / 180;
       const yaw = (Math.atan2(-Math.cos(a), -Math.sin(a)) * 180) / Math.PI;
-      await cam(field(k, 7, 0), 45, yaw, 30);
-      await sleep(700);
-      await shot(`2${k}-behind`);
       await cam(field(k, 15, 0), 40, yaw, 44);
       await sleep(700);
-      await shot(`3${k}-behind-wide`);
+      await shot(`2${k}-road`);
+      // 真的出营列阵：出营、推进、两军列阵各截一张；然后是开打之后的侧面机位
       await q.key('Space', 200);
+      // （阵容和上一仗一样的时候这一段放得快：等"到了这一拍或者已经过了"，过了就不截）
+      for (const beat of [1, 2, 3]) {
+        await q.waitFor((b) => { const m = window.__game.state(); return m.musterBeat >= b || m.screen === 'battle'; }, 30000, beat);
+        await sleep(beat === 3 ? 150 : 300);
+        if ((await q.state()).musterBeat === beat) await shot(`3${k}-muster-${beat}`);
+      }
       await q.waitFor(() => window.__game.state().screen === 'battle', 30000);
       await sleep(1800);
       await shot(`4${k}-battle`);

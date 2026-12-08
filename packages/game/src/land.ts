@@ -31,8 +31,8 @@ export const WATER_Y = -0.2;
 const TABLE_Y = -SLAB - 0.3;
 /** 城区的石沿在多远（自己的城和敌城一样大） */
 export const KERB_R = 6.05;
-/** 敌城垫高多少 */
-export const PLINTH = 0.45;
+/** 敌城垫高多少：只是脚踝高的一个矮台——对手的兵从兵营走到大道口是贴着 y = 0 走的，台再高就把它们埋了 */
+export const PLINTH = 0.12;
 const SEED = 7741;
 const VOLCANO_R = 4.3, VOLCANO_H = 3.4;
 const STEP = 0.5;
@@ -626,7 +626,7 @@ export function sceneryGeo(t: Terrain): Geo {
 }
 
 /**
- * 城区脚下的台：一圈石沿围着的铺地，城门对着大道（gates：城门朝哪几个方向，弧度，atan2(z, x)）。
+ * 城区脚下的台：一圈石沿围着的铺地（gates：大道从哪几个方向接进来，弧度，atan2(z, x)——朝着大道的那半圈不立墙）。
  * plinth > 0 = 垫高的台（敌城），外面多两级台阶。原点在台面中心。
  */
 export function districtGeo(e: Empire, gates: readonly number[], plinth: number): Geo {
@@ -643,25 +643,18 @@ export function districtGeo(e: Empire, gates: readonly number[], plinth: number)
   prof.pop();
   const cols = [...prof.map((_, i) => (i === prof.length - 1 ? pave : mulc(shore, 0.7))), line, pave, line, pave, pave];
   g.add(lathe([...prof, ...rings], 48, { col: cols, capTop: false }));
-  // 石沿：一圈矮墙，城门那儿断开，两边各立一根门柱
+  // 石沿：朝着大道的那半圈只是一溜贴地的石条（兵出营、列阵都从这儿过，不立挡路的东西）；背着大道的那一段才是矮墙，墙的两头各立一根柱子
   const n = 48;
-  const gap = 0.2;
+  const facing = (a: number): boolean => gates.some((ga) => Math.cos(a - ga) > 0.1);
   for (let i = 0; i < n; i++) {
     const a = ((i + 0.5) / n) * Math.PI * 2;
-    let open = false;
-    for (const ga of gates) {
-      let da = Math.abs(a - ga) % (Math.PI * 2);
-      if (da > Math.PI) da = Math.PI * 2 - da;
-      if (da < gap) open = true;
-    }
-    if (open) continue;
-    g.add(box([(KERB_R * Math.PI * 2) / n + 0.04, 0.26, 0.3], { col: wall, colTop: mulc(wall, 1.22), base: true }).rotY(-a - Math.PI / 2).translate(Math.cos(a) * KERB_R, 0, Math.sin(a) * KERB_R));
-  }
-  for (const ga of gates) {
-    for (const s of [-1, 1]) {
-      const a = ga + s * (gap + 0.03);
-      g.add(box([0.4, 0.72, 0.4], { col: wall, colTop: mulc(wall, 1.25), base: true, bevel: 0.04 }).rotY(-a).translate(Math.cos(a) * KERB_R, 0, Math.sin(a) * KERB_R));
-      g.add(cyl({ r0: 0.3, r1: 0.02, h: 0.26, sides: 4, col: [pal.roof[0], pal.roof[1], pal.roof[2]] }).rotY(Math.PI / 4 - a).translate(Math.cos(a) * KERB_R, 0.72, Math.sin(a) * KERB_R));
+    const open = facing(a);
+    g.add(box([(KERB_R * Math.PI * 2) / n + 0.04, open ? 0.06 : 0.26, open ? 0.22 : 0.3], { col: open ? mulc(wall, 1.1) : wall, colTop: mulc(wall, 1.22), base: true, noBottom: true }).rotY(-a - Math.PI / 2).translate(Math.cos(a) * KERB_R, 0, Math.sin(a) * KERB_R));
+    const next = ((i + 1.5) / n) * Math.PI * 2;
+    if (open !== facing(next)) {
+      const e2 = ((i + 1) / n) * Math.PI * 2;
+      g.add(box([0.4, 0.72, 0.4], { col: wall, colTop: mulc(wall, 1.25), base: true, bevel: 0.04 }).rotY(-e2).translate(Math.cos(e2) * KERB_R, 0, Math.sin(e2) * KERB_R));
+      g.add(cyl({ r0: 0.3, r1: 0.02, h: 0.26, sides: 4, col: [pal.roof[0], pal.roof[1], pal.roof[2]] }).rotY(Math.PI / 4 - e2).translate(Math.cos(e2) * KERB_R, 0.72, Math.sin(e2) * KERB_R));
     }
   }
   return g;

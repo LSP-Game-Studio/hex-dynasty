@@ -104,6 +104,8 @@ export interface GameApi {
     closeUp(zoom: number, fx?: number, fz?: number): void;
     /** 改 ?speed= 的那个倍数（看动作时放慢到 0.1 倍逐帧截图） */
     pace(mul: number): void;
+    /** 把机位摆到指定的地方（看沙盘用；下一次换画面时游戏自己的机位接回去） */
+    camera(target: [number, number, number], pitchDeg: number, yawDeg: number, distance: number): void;
   };
 }
 
@@ -1355,6 +1357,7 @@ export class Game implements HudHost {
         pace: (mul) => {
           this.paramSpeed = Math.max(0.01, mul);
         },
+        camera: (target, pitchDeg, yawDeg, distance) => this.world.lookFrom(target, (pitchDeg * Math.PI) / 180, (yawDeg * Math.PI) / 180, distance),
       },
     };
   }

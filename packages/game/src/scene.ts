@@ -8,11 +8,13 @@ import { buildEnvMap, skyEnv } from '@dream/engine';
 import type { Instance, Material, Mesh, Renderer, SkinnedInstance } from '@dream/engine';
 import type { Vec3 } from '@dream/format';
 import { Geo, MAT_GLOW, box, buildMesh, cyl, lathe } from '@dream/procgen';
-import { BATTLE_DT, CARD, DIRS, GIANT_KINDS, HEX_COUNT, TUNE, hexXZ } from '@hex/kernel';
+import { BATTLE_DT, CARD, DIRS, EMPIRES, GIANT_KINDS, HEX_COUNT, TUNE, hexXZ } from '@hex/kernel';
 import type { Battle, BattleEvent, Board, CardType, Empire, PulseKind, Shot, Terrain, Unit, UnitKind } from '@hex/kernel';
+import { Land, PLINTH, districtGeo } from './land';
+import type { Terrain as LandTerrain } from './land';
 import { TILE_H, buildingGeo, shotGeo, tileGeo, unitGeo, unitKey, wallGeo } from './models';
 import type { UnitLook } from './models';
-import { COL, PAL } from './theme';
+import { PAL } from './theme';
 import { OUTLINE_W, SIDE_FLAG, SIDE_OUTLINE, TROOP_SCALE, Troops, isHumanoid } from './troops';
 import type { AnimName } from './troops';
 
@@ -67,6 +69,10 @@ interface Island {
   hexes: HexView[];
   ox: number;
   oz: number;
+  /** 城区的台面多高（敌城垫高一截） */
+  oy: number;
+  /** 城门朝哪几个方向（弧度，atan2(z, x)）：对着大道 */
+  gates: number[];
   empire: Empire;
   tier: number;
   ally: boolean;
@@ -171,6 +177,7 @@ export class World {
   private roads: { battle: Battle; of: Map<number, Road> } | null = null;
   private readonly path = new Float64Array(8);
   private paradeList: { inst: Instance; skin: SkinnedInstance | null; look: UnitLook; anim: AnimName; time: number; live: boolean }[] = [];
+  private readonly land: Land;
 
   private constructor(
     private readonly r: Renderer,
@@ -181,8 +188,8 @@ export class World {
     this.mats = [mk({ name: 'solid' }), mk({ name: 'card', doubleSided: true }), mk({ name: 'glow', unlit: true, emissive: [0.9, 0.9, 0.9] })];
     this.unitMats = [mk({ name: 'unit', outline: true }), this.mats[1]!, this.mats[2]!];
     this.troops = new Troops(r, this.unitMats);
-    this.buildLand();
-    this.player = this.makeIsland(0, 0, playerEmpire, true);
+    this.land = new Land(r, this.mats, this.tex, { r0: R0, len: L, half: TUNE.fieldHalf, rivalDeg: RIVAL_DEG, rivalDist: RIVAL_DIST });
+    this.player = this.makeIsland(0, 0, playerEmpire, true, 0, RIVAL_DEG.map((d) => (d * Math.PI) / 180));
     const ring = lathe([[0.86, 0], [0.97, 0], [0.97, 0.03], [0.86, 0.03]], 6, { col: [1, 1, 1], mat: MAT_GLOW });
     const ringMesh = this.mesh('ring', ring);
     this.hoverRing = r.addStatic(ringMesh, { castShadow: false });
@@ -213,7 +220,7 @@ export class World {
     return m;
   }
 
-  // ───────────────────────── 陆地和海 ─────────────────────────
+  // ───────────────────────── 战场在哪 ─────────────────────────
 
   private dir(k: number): [number, number] {
     const a = (RIVAL_DEG[k]! * Math.PI) / 180;
@@ -229,73 +236,15 @@ export class World {
     return [dx * RIVAL_DIST, dz * RIVAL_DIST];
   }
 
-  private buildLand(): void {
-    const r = this.r;
-    const sea = new Geo();
-    sea.quad([-260, -0.3, 200], [260, -0.3, 200], [260, -0.3, -260], [-260, -0.3, -260], [COL.sea[0], COL.sea[1], COL.sea[2]]);
-    const seaMat = r.createMaterial({ name: 'sea', kind: 'pbr', baseColor: [1, 1, 1, 1], roughness: 0.22, specular: 0.08, envScale: 0.9, outline: false });
-    r.addStatic(r.createMesh(buildMesh(sea, 'sea', { ao: false }), [seaMat]), { castShadow: false, terrain: true });
-    // 身后扇形的陆地（三条战场都在这片地上）
-    const land = new Geo();
-    const sand: [number, number, number] = [COL.sand[0], COL.sand[1], COL.sand[2]];
-    const groundImg = this.tex.ground;
-    const fan = new Geo();
-    const a0 = (-158 * Math.PI) / 180, a1 = (-22 * Math.PI) / 180, seg = 28, rIn = 4.2, rOut = RIVAL_DIST + 9;
-    for (let i = 0; i < seg; i++) {
-      const t0 = a0 + ((a1 - a0) * i) / seg, t1 = a0 + ((a1 - a0) * (i + 1)) / seg;
-      const p = (t: number, rad: number, y: number): [number, number, number] => [Math.cos(t) * rad, y, Math.sin(t) * rad];
-      const uv = (t: number, rad: number): [number, number] => [(Math.cos(t) * rad) / 14, (Math.sin(t) * rad) / 14];
-      fan.quad(p(t0, rIn, 0), p(t1, rIn, 0), p(t1, rOut, 0), p(t0, rOut, 0), [1, 1, 1], undefined, [uv(t0, rIn), uv(t1, rIn), uv(t1, rOut), uv(t0, rOut)]);
-      land.quad(p(t0, rOut, 0), p(t1, rOut, 0), p(t1, rOut + 0.6, -0.3), p(t0, rOut + 0.6, -0.3), sand);
-    }
-    for (const t of [a0, a1]) {
-      const s = t === a0 ? 1 : -1;
-      const n: [number, number] = [-Math.sin(t) * s, Math.cos(t) * s];
-      const q = (rad: number, off: number, y: number): [number, number, number] => [Math.cos(t) * rad - n[0] * off, y, Math.sin(t) * rad - n[1] * off];
-      if (s > 0) land.quad(q(rIn, 0, 0), q(rOut, 0, 0), q(rOut, 0.6, -0.3), q(rIn, 0.6, -0.3), sand);
-      else land.quad(q(rOut, 0, 0), q(rIn, 0, 0), q(rIn, 0.6, -0.3), q(rOut, 0.6, -0.3), sand);
-    }
-    const groundPx = paint(512, 512, (g) => {
-      if (groundImg !== undefined) {
-        // 生成的草地偏亮偏黄：压暗、压灰一点，兵和旗子才跳得出来
-        g.drawImage(groundImg, 0, 0, 512, 512);
-        g.fillStyle = 'rgba(52,64,46,0.42)';
-        g.fillRect(0, 0, 512, 512);
-        return;
-      }
-      g.fillStyle = '#8F9460';
-      g.fillRect(0, 0, 512, 512);
-      for (let i = 0; i < 2600; i++) {
-        g.fillStyle = `rgba(${Math.random() < 0.5 ? '96,112,58' : '150,146,96'},${0.08 + Math.random() * 0.2})`;
-        const s = 3 + Math.random() * 14;
-        g.fillRect(Math.random() * 512, Math.random() * 512, s, s * (0.4 + Math.random()));
-      }
-    });
-    const groundMat = r.createMaterial({ name: 'ground', kind: 'pbr', baseColor: [1, 1, 1, 1], texture: r.createTextureFromPixels(groundPx.pixels, 512, 512, true), roughness: 0.95, specular: 0.02, envScale: 0.2, outline: false });
-    r.addStatic(r.createMesh(buildMesh(fan, 'fan', { ao: false }), [groundMat]), { castShadow: false, terrain: true });
-    r.addStatic(this.mesh('land', land), { castShadow: false, terrain: true });
-    // 战场上零星的石头和草丛（让地面有点东西，也好判断远近）
-    const deco = new Geo();
-    let s = 12345;
-    const rnd = (): number => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296;
-    for (let i = 0; i < 150; i++) {
-      const t = a0 + 0.1 + rnd() * (a1 - a0 - 0.2), rad = 7 + rnd() * (rOut - 9);
-      const x = Math.cos(t) * rad, z = Math.sin(t) * rad;
-      if (rnd() < 0.4) deco.add(lathe([[0.16 + rnd() * 0.16, 0], [0.1, 0.12 + rnd() * 0.1], [0, 0.2]], 5, { col: [COL.stone[0], COL.stone[1], COL.stone[2]], radial: [1, 0.7, 1.1, 0.8, 1] }).translate(x, 0, z));
-      else deco.add(cyl({ r0: 0.14 + rnd() * 0.14, r1: 0.04, h: 0.06 + rnd() * 0.07, sides: 5, col: [COL.leafDark[0] * 1.3, COL.leafDark[1] * 1.3, COL.leafDark[2] * 1.2] }).translate(x, 0, z));
-    }
-    r.addStatic(this.mesh('deco', deco), { castShadow: false, terrain: true });
-  }
-
   // ───────────────────────── 岛 ─────────────────────────
 
-  private makeIsland(ox: number, oz: number, empire: Empire, ally: boolean): Island {
+  private makeIsland(ox: number, oz: number, empire: Empire, ally: boolean, oy: number, gates: number[]): Island {
     const hexes: HexView[] = [];
     for (let i = 0; i < HEX_COUNT; i++) {
       const [x, z] = hexXZ(i);
       hexes.push({ tile: null, tileKey: '', house: null, houseKey: '', pop: 0, card: null, level: 0, rot: 0, x: ox + x, z: oz + z, y: 0 });
     }
-    return { hexes, ox, oz, empire, tier: 1, ally, base: null, baseKey: '', walls: [], links: [], dim: 1 };
+    return { hexes, ox, oz, oy, gates, empire, tier: 1, ally, base: null, baseKey: '', walls: [], links: [], dim: 1 };
   }
 
   private placeHouse(isl: Island, v: HexView): void {
@@ -310,12 +259,11 @@ export class World {
   /** 把一座岛画成 board 的样子（只动变了的格子） */
   private syncIsland(isl: Island, board: Board, tier: number, extras: IslandExtras, animate: boolean): void {
     const pal = PAL[isl.empire];
-    // 岛脚下的台：帝国的地色
+    // 城区脚下的台：帝国的地色铺地、一圈石沿，城门对着大道（敌城垫高一截）
     if (isl.baseKey !== isl.empire) {
       isl.base?.remove();
-      const g = lathe([[5.75, -0.3], [5.35, 0.0], [0, 0.0]], 24, { col: [pal.shore[0], pal.shore[1], pal.shore[2]], capTop: true, smooth: true });
-      isl.base = this.r.addStatic(this.mesh(`base|${isl.empire}`, g), { castShadow: false, terrain: true });
-      isl.base.setMatrix(trs(this.m, isl.ox, isl.ally ? -0.02 : 0.012, isl.oz));
+      isl.base = this.r.addStatic(this.mesh(`base|${isl.empire}|${isl.gates.map((a) => a.toFixed(2)).join(',')}|${isl.oy}`, () => districtGeo(isl.empire, isl.gates, isl.oy)), { castShadow: true, terrain: true });
+      isl.base.setMatrix(trs(this.m, isl.ox, isl.oy + 0.012, isl.oz));
       isl.baseKey = isl.empire;
       for (const v of isl.hexes) { v.tileKey = '~'; v.houseKey = '~'; }
     }
@@ -333,7 +281,7 @@ export class World {
         v.tile?.remove();
         v.tile = this.r.addStatic(this.mesh(`tile|${terrain}|${built ? 1 : 0}|${i % 3}|${isl.empire}`, () => tileGeo(terrain, i % 3, built, pal.ground)), { castShadow: true, terrain: true });
         v.tileKey = tk;
-        const lift = h.unlocked ? 0 : -0.16;
+        const lift = isl.oy + (h.unlocked ? 0 : -0.16);
         v.y = TILE_H[terrain] + lift;
         v.tile.setMatrix(trs(this.m, v.x, lift, v.z));
         if (!h.unlocked) v.tile.setTint(0.36, 0.42, 0.5);
@@ -399,11 +347,14 @@ export class World {
   }
 
   setRivals(list: readonly { board: Board; empire: Empire; tier: number; alive: boolean; extras: IslandExtras }[]): void {
+    // 沙盘按"自己是谁、三个对手各是谁"铺：每条大道通向的那一头是对手的地貌
+    this.land.set(this.player.empire, list.map((rv) => rv.empire));
     list.forEach((rv, k) => {
       let isl = this.rivals[k];
       const [cx, cz] = this.rivalCenter(k);
       if (isl === undefined) {
-        isl = this.makeIsland(cx, cz, rv.empire, false);
+        const [dx, dz] = this.dir(k);
+        isl = this.makeIsland(cx, cz, rv.empire, false, PLINTH, [Math.atan2(-dz, -dx)]);
         this.rivals[k] = isl;
       }
       isl.empire = rv.empire;
@@ -1162,6 +1113,8 @@ export class World {
 
   update(dt: number, aspect: number): void {
     this.time += dt;
+    // 还没开局（标题画面）：先按另外三个帝国铺一张
+    if (!this.land.built) this.land.set(this.player.empire, EMPIRES.filter((e) => e !== this.player.empire));
     // 一帧里搭几个看花了多少工夫：头一个总要搭，之后超过 4 毫秒就留到下一帧
     const warmFrom = performance.now();
     for (let k = 0; this.warmQueue.length > 0 && (k === 0 || performance.now() - warmFrom < 4); k++) {
@@ -1203,6 +1156,22 @@ export class World {
     this.r.beams.flash([0, 30, 0], [0, 0.5, 0], { color: [color[0] * 2.4, color[1] * 2.4, color[2] * 2.4], width: 2.2, life: 0.9 });
   }
 
+  /** 把机位直接摆到一个地方（调试：看沙盘用）。下一次 setView 接回去 */
+  lookFrom(target: Vec3, pitch: number, yaw: number, distance: number): void {
+    const g = this.goal;
+    g.target = [target[0], target[1], target[2]];
+    g.pitch = pitch;
+    g.yaw = yaw;
+    g.distance = distance;
+    const half = Math.max(12, distance * 0.8);
+    this.r.shadow.bounds = { min: [target[0] - half, -0.5, target[2] - half], max: [target[0] + half, 5, target[2] + half] };
+    this.applyCamera(1);
+  }
+  /** 沙盘的地形（验收用：高度、离战场多远） */
+  get terrain(): LandTerrain | null {
+    return this.land.terrain;
+  }
+
   /** 画面上现在有多少个兵的实例（验收用） */
   get unitCount(): number {
     return this.units.size;
@@ -1222,14 +1191,6 @@ export class World {
   get warming(): number {
     return this.warmQueue.length;
   }
-}
-
-function paint(w: number, h: number, draw: (g: OffscreenCanvasRenderingContext2D) => void): { pixels: Uint8Array; width: number; height: number } {
-  const cv = new OffscreenCanvas(w, h);
-  const g = cv.getContext('2d')!;
-  draw(g);
-  const d = g.getImageData(0, 0, w, h);
-  return { pixels: new Uint8Array(d.data.buffer), width: w, height: h };
 }
 
 function applyLook(r: Renderer): void {
@@ -1260,11 +1221,12 @@ function applyLook(r: Renderer): void {
   s.normalBias = 1.2;
   s.softRadius = 2.2;
 
-  r.background = [0.6, 0.76, 0.9];
+  // 沙盘摆在一张暗色的桌子上：板外面是桌面，再远就暗下去
+  r.background = [0.035, 0.03, 0.027];
   const f = r.fog;
-  f.color = [0.6, 0.76, 0.9];
-  f.start = 55;
-  f.end = 170;
+  f.color = [0.035, 0.03, 0.027];
+  f.start = 85;
+  f.end = 230;
   f.heightBottom = -30;
   f.heightTop = -20;
   f.opacity = 0.95;

@@ -390,6 +390,37 @@ export function powerParts(ev: Eval): Record<PowerPart, number> {
   return out;
 }
 
+const isUnitPart = (k: PowerPart): k is UnitKind => k !== 'tower' && k !== 'crossbow' && k !== 'pyramid' && k !== 'bolt' && k !== 'calendar' && k !== 'altar';
+/** 战力里兵的那一项乘的倍数（权重之外的那两个：神迹充能、神格阶） */
+function powerScale(ev: Eval, tier: number): number {
+  return (1 + 0.12 * (ev.miracleRate - 1)) * tierMul(TIER_EDGE, tier);
+}
+/**
+ * 界面上的战力拆成两块：兵，和建筑的火力与后援（箭楼、连弩、金字塔的光、天雷、历法石、祭坛）。两块加起来就是 ev.power。
+ * tier 和 evaluate 用的是同一个数（带小数的神格阶）。
+ */
+export function powerSplit(ev: Eval, tier: number): { troops: number; fire: number } {
+  const parts = powerParts(ev);
+  let troops = 0;
+  for (const k of POWER_PARTS) if (isUnitPart(k)) troops += POWER_W[k] * parts[k];
+  troops *= powerScale(ev, tier);
+  return { troops, fire: Math.max(0, ev.power - troops) };
+}
+/**
+ * 打完之后还剩的兵值多少战力：和战前同一个公式、同一套权重，人数换成还活着的、血换成现在的。
+ * left 和 ev.squads 一一对应：count = 这一队还活着多少人，hp = 活着的还剩几成血（0–1）。
+ * 援军算在它那一队里，所以打得顺的时候这个数可能比战前的"兵"还多一点。
+ */
+export function troopPowerLeft(ev: Eval, tier: number, left: readonly { count: number; hp: number }[]): number {
+  let p = 0;
+  ev.squads.forEach((s, i) => {
+    const l = left[i];
+    if (l === undefined || l.count <= 0) return;
+    p += POWER_W[s.kind] * squadPower({ ...s, count: l.count, hp: s.hp * Math.max(0, Math.min(1, l.hp)) });
+  });
+  return p * powerScale(ev, tier);
+}
+
 /** 神格走到哪了：1 = 凡人，2 = 第二阶，3 = 第三阶，中间是小数（神谕离下一阶攒了几成）。到了第三阶封顶 */
 export function rankOf(oracle: number): number {
   const [a, b] = TUNE.tierAt;

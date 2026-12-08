@@ -66,6 +66,8 @@ export interface Preview {
   oriented: boolean;
   /** 放下去之后有建筑新吃到的词条 */
   traits: Trait[];
+  /** 放下去之后每种兵多几个、少几个（只列变了的，按变得多的排在前） */
+  troops: { kind: UnitKind; d: number }[];
   /** 不是试放手里的牌，是拖着岛上的一座建筑：松手会并、搬过去、还是互换 */
   drop: 'merge' | 'move' | 'swap' | null;
   /** 不是试放手里的牌，是指着一个对手：打赢它缴获的那张牌放在这里 */
@@ -113,6 +115,10 @@ export interface HudHost {
   demolishArmed: number;
   scouting: boolean;
   preview: Preview | null;
+  /** 试放 / 预告里的战力差写成精确的数（按住 Alt，或者地址里带 ?hover=exact） */
+  exactPower: boolean;
+  /** 浮窗用改之前的那一版（?hover=exact）：头一行不写后果，战力、人数各一行数字 */
+  classicFloat: boolean;
   /** 连锁演完了，兵正从兵营里出来往阵位上跑 */
   mustering: boolean;
   /** 出营列阵演到第几拍：1 出营、2 推进、3 列阵（0 = 没在演） */
@@ -219,6 +225,29 @@ function helped(h: HudHost, run: Run, type: CardType): { text: string; last: boo
   return { text: `◇ ${best.name} ${best.have + 1}/${best.need}`, last: best.have + 1 >= best.need };
 }
 const GRADE_NAME: Readonly<Record<Grade, string>> = { crush: '大胜', win: '胜', narrow: '险胜', near: '惜败', loss: '败' };
+/**
+ * 战力差分三档：涨（跌）了现在战力的百分之几。两条线是量出来的（pnpm sim --only N：机器人打的局里，每年手里的牌挨格试放，
+ * 所有"会涨"的放法按涨幅排，三分之一处约 3%、三分之二处约 9%），取了整。
+ */
+export const POWER_STEPS: readonly [number, number] = [0.03, 0.09];
+/** 这一下的战力差是第几档（0 = 不到 1 点，不写；1–3 = ▲ ▲▲ ▲▲▲） */
+export function powerStep(d: number, base: number): number {
+  if (Math.round(d) === 0) return 0;
+  const r = Math.abs(d) / Math.max(1, base);
+  return r >= POWER_STEPS[1] ? 3 : r >= POWER_STEPS[0] ? 2 : 1;
+}
+/** 战力差怎么写：平常是三档的箭头，要精确数的时候（按住 Alt）后面跟上数 */
+export function powerText(d: number, base: number, exact: boolean): string {
+  const n = powerStep(d, base);
+  if (n === 0) return '持平';
+  const arrows = (d > 0 ? '▲' : '▼').repeat(n);
+  return exact ? `${arrows} ${signed(d)}` : arrows;
+}
+/** 放下去之后的后果，一句话：多了哪种兵几个、少了哪种兵几个 */
+export function troopsText(list: readonly { kind: UnitKind; d: number }[]): string {
+  const bits = list.slice(0, 2).map((t) => `${t.d > 0 ? '＋' : '－'}${num(Math.abs(t.d))} ${UNIT_NAME[t.kind]}`);
+  return bits.join(' · ') + (list.length > 2 ? ' 等' : '');
+}
 const pctOf = (v: number): string => `${Math.round(v * 100)}%`;
 
 // ───────────────────────── 标题 ─────────────────────────
@@ -339,7 +368,7 @@ function spoilLines(h: HudHost, run: Run, i: number, on: boolean): UiNode[] {
   if (sp.hex < 0) bits.push('眼下放哪都不涨战力');
   else {
     bits.push(sp.replaces !== null ? `换掉${CARD[sp.replaces].short}` : '放到岛上');
-    bits.push(`战力 ${signed(sp.dPower)}`);
+    bits.push(h.classicFloat ? `战力 ${signed(sp.dPower)}` : `战力 ${powerText(sp.dPower, h.ev?.power ?? 0, h.exactPower)}`);
     if (sp.dActs !== 0) bits.push(`⚡${signed(sp.dActs)}`);
   }
   const note = sp.recipes.find((r) => !r.lost) ?? null;
@@ -460,11 +489,23 @@ function handBar(h: HudHost, run: Run): UiNode {
   return row({ id: 'hand', key: 'hand', layout: { inset: { left: 0, right: 0, bottom: 14 }, justify: 'center', align: 'end', gap: 10 } }, [...(cards.length > 0 ? cards : [box({ layout: { width: 300, height: 60, align: 'center', justify: 'center' }, look: { fill: C.panel, radius: 10, border: { width: 1, color: C.edge } } }, [T('手里没牌了：换牌，或者直接开战', 13, C.inkSoft)])]), side]);
 }
 
-function previewTip(p: Preview): UiNode {
+function previewTip(p: Preview, h: HudHost): UiNode {
+  const classic = h.classicFloat;
+  const base = h.ev?.power ?? 0;
+  // 头一行说后果（多了哪种兵、少了哪种兵）；战力差只给三档的箭头，按住 Alt 才出精确的数
+  const what = classic || p.troops.length === 0 ? [] : [T(troopsText(p.troops), 13, p.troops[0]!.d > 0 ? C.ink : C.orange, 800, { id: 'preview-what' })];
+  const step = powerStep(p.dPower, base);
+  const power = classic || step === 0 ? [] : [row({ layout: { justify: 'between', gap: 14, align: 'center' } }, [
+    T('战力', 12.5, C.inkSoft, 400, { wrap: false }),
+    row({ layout: { gap: 6, align: 'center' } }, [
+      ...(h.exactPower ? [] : [T('Alt 看数', 10, C.inkDim, 400, { wrap: false })]),
+      T(powerText(p.dPower, base, h.exactPower), 13, p.dPower >= 0 ? C.green : C.red, 800, { wrap: false, id: 'preview-power' }),
+    ]),
+  ])];
   const line = (k: string, v: number, color: Rgba, unit = ''): UiNode[] => (Math.round(v) === 0 ? [] : [row({ layout: { justify: 'between', gap: 14 } }, [T(k, 12.5, C.inkSoft, 400, { wrap: false }), T(signed(v, unit), 13, v >= 0 ? color : C.red, 700, { wrap: false })])]);
   const sp = p.spoil;
   const kids: UiNode[] = [T(sp !== null ? `打赢缴获：${CARD[sp.type].name}${sp.level > 1 ? ` ${stars(sp.level, false)}` : ''}` : p.drop === 'merge' ? '松手：并成高一级的' : p.drop === 'swap' ? '松手：互换位置' : p.drop === 'move' ? '松手：搬到这里' : p.half ? '叠上去：攒半级' : p.upgrade ? '叠上去升一级' : '放在这里', 12.5, sp !== null ? C.brass : C.ink, 700, { id: 'preview-title' }),
-    ...(sp !== null ? [T(sp.replaces !== null ? `岛满了：换掉这里的${CARD[sp.replaces].short}最值` : '放在这一格最值', 11.5, C.inkSoft)] : []), ...(p.half ? [T('眼下不变强；再叠一张同名牌升到三级', 11.5, C.inkSoft)] : []), ...line('战力', p.dPower, C.green), ...line('人数', p.dUnits, C.ink), ...line('金币 / 年', p.dGold, C.brass), ...line('神谕 / 年', p.dOracle, C.cyan)];
+    ...(sp !== null ? [T(sp.replaces !== null ? `岛满了：换掉这里的${CARD[sp.replaces].short}最值` : '放在这一格最值', 11.5, C.inkSoft)] : []), ...(p.half ? [T('眼下不变强；再叠一张同名牌升到三级', 11.5, C.inkSoft)] : []), ...what, ...power, ...(classic ? [...line('战力', p.dPower, C.green), ...line('人数', p.dUnits, C.ink)] : []), ...line('金币 / 年', p.dGold, C.brass), ...line('神谕 / 年', p.dOracle, C.cyan)];
   if (p.dActs !== 0) kids.push(T(`⚡ 连锁 ${signed(p.dActs)} 次`, 13, p.dActs > 0 ? C.green : C.red, 800, { id: 'preview-acts' }));
   if (p.traits.length > 0) kids.push(row({ layout: { gap: 4, align: 'center' } }, [T('新词条', 12, C.inkSoft), ...p.traits.map((t) => tag(TRAIT_GLYPH[t], TRAIT_UI[t], 11))]));
   if (p.oriented) kids.push(T('R 转向（先给了最好的）', 11.5, C.inkDim));
@@ -498,7 +539,7 @@ function build(h: HudHost, run: Run, ev: Eval): UiNode[] {
   if (hp !== null) kids.push(hp);
   if (h.scouting) kids.push(col({ key: 'scout-note', layout: { inset: { left: 0, right: 0, bottom: 30 }, align: 'center' } }, [box({ layout: { padding: [10, 18] }, look: { fill: C.panel, radius: 10, border: { width: 1.5, color: C.edgeBright } } }, [T(`这是${EMPIRE[run.rivals[run.target]!.empire].short}的城。它和你用的是同一套规矩，每年都在长。点「回自己的岛」继续建造。`, 14, C.ink)])]));
   else kids.push(handBar(h, run));
-  if (h.preview !== null && !h.scouting) kids.push(previewTip(h.preview));
+  if (h.preview !== null && !h.scouting) kids.push(previewTip(h.preview, h));
   return kids;
 }
 
@@ -567,7 +608,26 @@ function reportPanel(h: HudHost, run: Run, r: Report): UiNode {
     ? `大胜（己方还剩 ${pctOf(TUNE.gradeCrush)} 以上的血）：${TUNE.crushSpoil === 'pick' ? `${EMPIRE[rv.empire].short}的四张专属牌随你挑一张` : TUNE.crushSpoil === 'extra' ? '战利品多一张它的专属牌可选' : '缴获的那张牌高一级'}。`
     : r.grade === 'narrow' ? `险胜（己方只剩 ${pctOf(TUNE.gradeNarrow)} 以下的血）：战利品照常。`
     : r.grade === 'near' ? `惜败（对手只剩 ${pctOf(TUNE.gradeNear)} 以下的血）：抚恤多 ${Math.round((TUNE.nearLossGold - 1) * 100)}%。` : null;
-  return shade('report', panel({ id: 'report', layout: { width: 470, padding: 22, gap: 9 } }, [
+  // 兵力的账：和开战前界面上的战力是同一把尺。建筑的火力（箭楼、光束、天雷……）不会倒，所以前后只比"兵"这一块；
+  // 这里给的是绝对数，百分比只留战果分级用的那一个（剩下的血量）。
+  const pw = r.power;
+  const powerRows: UiNode[] = pw === undefined ? [] : [
+    gap(2),
+    kv('己方的兵（战力）', `战前 ${num(pw.troops[0])} → 还剩 ${num(pw.left[0])}`, r.won ? C.green : C.inkSoft, 'report-power-0'),
+    kv('对手的兵（战力）', `战前 ${num(pw.troops[1])} → 还剩 ${num(pw.left[1])}`, r.won ? C.inkSoft : C.red, 'report-power-1'),
+    T(`战前的战力：己方 ${num(pw.troops[0] + pw.fire[0])} = 兵 ${num(pw.troops[0])} ＋ 建筑的火力 ${num(pw.fire[0])}；对手 ${num(pw.troops[1] + pw.fire[1])} = 兵 ${num(pw.troops[1])} ＋ 建筑的火力 ${num(pw.fire[1])}。建筑不会倒，不算在"还剩"里。`, 11.5, C.inkDim, 400, { id: 'report-split' }),
+    ...(!r.won && pw.left[1] > 0 ? [T(`对手还剩 ${num(pw.left[1])}，相当于你战前兵力的 ${pctOf(pw.left[1] / Math.max(1, pw.troops[0]))}。`, 13, C.orange, 700, { id: 'report-need' })] : []),
+  ];
+  const sq = r.squads ?? [];
+  const squadRows: UiNode[] = sq.length === 0 ? [] : [
+    gap(2),
+    T('出兵最多的几路（人数按真的算，含战中的援军）', 12, C.inkSoft),
+    ...sq.map((q, i) => row({ key: `report-squad-${i}`, layout: { justify: 'between', gap: 10, align: 'center' } }, [
+      row({ layout: { gap: 6, align: 'center' } }, [...(q.card !== null ? [art(h, q.card, 20)] : []), T(`${q.card !== null ? CARD[q.card].short : '—'} · ${UNIT_NAME[q.kind]}`, 13, C.ink, 700, { wrap: false })]),
+      T(`出 ${num(q.sent)} · 剩 ${num(q.left)} · 打掉 ${num(q.kills)}`, 13, q.left > 0 ? C.ink : C.inkSoft, 700, { wrap: false, id: `report-squad-${i}` }),
+    ])),
+  ];
+  return shade('report', panel({ id: 'report', layout: { width: 500, padding: 22, gap: 8 } }, [
     row({ layout: { gap: 10, align: 'center' } }, [
       T(r.won && r.conquered ? `征服了${EMPIRE[rv.empire].short}` : GRADE_NAME[r.grade], 30, r.won ? C.brass : C.red, 800, { id: 'report-title', wrap: false }),
       ...(r.won && r.conquered ? [tag(GRADE_NAME[r.grade], C.brass, 14)] : []),
@@ -576,6 +636,8 @@ function reportPanel(h: HudHost, run: Run, r: Report): UiNode {
     ...(note !== null ? [T(note, 14, r.won ? C.brass : C.orange, 700, { id: 'report-grade' })] : []),
     kv('战场上还站着', `己方 ${r.standing[0]} 人 · 对手 ${r.standing[1]} 人`, C.ink, 'report-standing'),
     kv(r.won ? '己方剩下的血量' : '对手剩下的血量', pctOf(r.left), r.grade === 'crush' ? C.green : r.grade === 'win' ? C.ink : r.grade === 'narrow' || r.grade === 'near' ? C.orange : C.red, 'report-left'),
+    ...powerRows,
+    ...squadRows,
     ...(r.ascended > 0 ? [T(`全国飞升：${TIER_NAME[r.ascended - 1]}！所有的兵、箭、光束都上了一个台阶。`, 15, C.brass, 800, { id: 'report-ascend' })] : []),
     gap(2),
     kv('这一年的金币', signed(r.gold), C.brass),

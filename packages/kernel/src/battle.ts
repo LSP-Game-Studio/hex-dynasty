@@ -72,6 +72,8 @@ export interface Unit {
   squad: number;
   /** 狮身战车撒火球的冷却 */
   aux: number;
+  /** 身上的灼烧 / 流血是哪一队打上去的（-1 = 不是兵打的：箭楼、光束）。只给战报记账用 */
+  dotBy: number;
 }
 
 export interface Shot {
@@ -111,6 +113,22 @@ export type BattleEvent =
   | { k: 'turn'; side: 0 | 1; from: number; hexes: number[]; altar: boolean }
   | { k: 'bounty'; x: number; z: number; gold: number };
 
+/** 一队兵这一仗的账（只记录，不参与任何判定）：出了多少人（含援军）、打掉对面多少人、打出去多少伤害 */
+export interface SquadTally {
+  sent: number;
+  kills: number;
+  dealt: number;
+}
+/** 一队兵打完之后的样子（战报用）：账 + 还活着多少人、活着的还剩几成血 */
+export interface SquadResult extends SquadTally {
+  squad: number;
+  /** 哪一格的建筑出的 */
+  from: number;
+  kind: UnitKind;
+  left: number;
+  hpShare: number;
+}
+
 interface TowerState extends TowerSpec {
   cd: number;
   n: number;
@@ -147,6 +165,9 @@ export interface SideState {
   bounty: number;
   bountyCap: number;
   guards: number;
+  /** 每队兵的账（和 squads 一一对应）；fire = 不是兵打出来的那些（箭楼、连弩、光束、天雷、神迹、血爆） */
+  tally: SquadTally[];
+  fire: { kills: number; dealt: number };
 }
 
 export interface ArmySpec {
@@ -174,6 +195,8 @@ export interface Battle {
   /** 哪一边由规则自己放神迹（对手总是；模拟里的机器人自己放） */
   auto: [boolean, boolean];
   tick: number;
+  /** 记不记每队兵的账（缺省记；关掉只为了验证"记账不改结果"） */
+  tally: boolean;
 }
 
 const SIDES = [0, 1] as const;
@@ -233,6 +256,7 @@ function makeUnit(b: Battle, side: 0 | 1, s: Squad, si: number, merge: number, r
     elite: giant || k === 'anubis',
     squad: si,
     aux: 1.5 + rngNext(b.r),
+    dotBy: -1,
   };
   b.units.push(u);
   st.alive++;
@@ -254,6 +278,7 @@ function spawnArmy(b: Battle, side: 0 | 1, army: ArmySpec): void {
   const laneOf = new Map<number, number>();
   lanes.forEach(({ si }, k) => laneOf.set(si, lanes.length === 1 ? 0 : -(span - laneHalf) + (2 * (span - laneHalf) * k) / (lanes.length - 1)));
   army.ev.squads.forEach((s, si) => {
+    st.tally.push({ sent: Math.max(0, s.count), kills: 0, dealt: 0 });
     if (s.count <= 0) { st.merge.push(1); st.reinforced.push(0); return; }
     const solo = isGiantKind(s.kind) || s.kind === 'anubis';
     const n = solo ? s.count : Math.max(1, Math.round(s.count / c));
@@ -280,6 +305,8 @@ export interface BattleOptions {
   record?: boolean;
   /** 玩家这边要不要让规则代放神迹（缺省不要：玩家自己点） */
   autoPlayer?: boolean;
+  /** 记不记每队兵的账（缺省记） */
+  tally?: boolean;
 }
 
 export function createBattle(player: ArmySpec, rival: ArmySpec, seed: number, o: BattleOptions = {}): Battle {
@@ -315,9 +342,11 @@ export function createBattle(player: ArmySpec, rival: ArmySpec, seed: number, o:
       bounty: 0,
       bountyCap: a.ev.bountyCap,
       guards: 0,
+      tally: [],
+      fire: { kills: 0, dealt: 0 },
     };
   };
-  const b: Battle = { t: 0, units: [], shots: [], events: [], record: o.record === true, r, sides: [side(player), side(rival)], over: false, winner: -1, lowShare: 1, auto: [o.autoPlayer === true, true], tick: 0 };
+  const b: Battle = { t: 0, units: [], shots: [], events: [], record: o.record === true, r, sides: [side(player), side(rival)], over: false, winner: -1, lowShare: 1, auto: [o.autoPlayer === true, true], tick: 0, tally: o.tally !== false };
   spawnArmy(b, 0, player);
   spawnArmy(b, 1, rival);
   b.lowShare = hpShare(b);
@@ -348,6 +377,15 @@ interface Hit {
   burst: number;
   /** 这一下不触发格挡回刺、血爆不再连环 */
   plain: boolean;
+  /** 没有 src 的时候记在哪一队的账上（灼烧 / 流血烧死的：当初打上去的那一队）。只给战报记账用 */
+  squad?: number;
+}
+
+/** 这一下记在谁的账上：兵打的记在它那一队，别的（箭楼、光束、天雷、神迹、血爆）记在 fire 里 */
+function ledger(b: Battle, h: Hit): { kills: number; dealt: number } {
+  const st = b.sides[h.side];
+  const si = h.src !== null && h.src.side === h.side ? h.src.squad : h.squad ?? -1;
+  return st.tally[si] ?? st.fire;
 }
 
 function kill(b: Battle, u: Unit, h: Hit): void {
@@ -364,6 +402,8 @@ function kill(b: Battle, u: Unit, h: Hit): void {
     own.pending++;
   }
   if (b.record) b.events.push({ k: 'death', id: u.id, x: u.x, z: u.z, side: u.side, kind: u.kind, wrap });
+  // 记账：真倒下了（不是裹着绷带等着爬起来）才算打掉；并过的兵一个顶好几个人
+  if (b.tally && h.side !== u.side && !wrap) ledger(b, h).kills += own.merge[u.squad] ?? 1;
   if (h.side !== u.side) {
     if (foe.moon > 0) {
       if (foe.moonExtra < T.moonExtendCap) {
@@ -398,11 +438,14 @@ function hurt(b: Battle, t: Unit, dmg: number, h: Hit, melee: boolean): void {
     const s = h.src;
     if (melee && s !== null && s.alive) hurt(b, s, t.dmg, { src: t, side: t.side, fromX: t.x, fromZ: t.z, kb: 0.4, pierce: t.tr.obsidian > 0 ? T.obsidianPierce : 0, burst: t.tr.obsidian, plain: true }, true);
   }
+  let soaked = 0;
   if (t.shield > 0) {
     const a = Math.min(t.shield, d);
     t.shield -= a;
     d -= a;
+    soaked = a;
   }
+  if (b.tally && h.side !== t.side) ledger(b, h).dealt += soaked + Math.min(d, Math.max(0, t.hp));
   t.hp -= d;
   t.hurtT = b.t;
   // 九头蛇：挨打掉到线就当场长头（咬得更快）；多出来的头咬谁在它出手时算
@@ -428,9 +471,9 @@ function splashAt(b: Battle, x: number, z: number, r: number, dmg: number, skip:
   }
 }
 
-function dot(t: Unit, dps: number, kind: number): void {
+function dot(t: Unit, dps: number, kind: number, by: number): void {
   if (!t.alive) return;
-  if (dps >= t.dot || t.dotT <= 0) { t.dot = dps; t.dotKind = kind; }
+  if (dps >= t.dot || t.dotT <= 0) { t.dot = dps; t.dotKind = kind; t.dotBy = by; }
   t.dotT = 3;
 }
 
@@ -520,7 +563,7 @@ function fireBeam(b: Battle, side: 0 | 1, p: { from: number; dmg: number }): voi
     if (!inside) continue;
     left--;
     hurt(b, u, p.dmg, h, false);
-    dot(u, (p.dmg * TUNE.sunBurn) / 3, 1);
+    dot(u, (p.dmg * TUNE.sunBurn) / 3, 1, -1);
   }
   if (b.record) b.events.push({ k: 'beam', side, from: p.from, x: spot[0], z: spot[1], wide });
 }
@@ -543,6 +586,7 @@ function reinforce(b: Battle, side: 0 | 1, si: number, n: number): void {
     const ranged = s.kind === 'line' && rngNext(b.r) < TUNE.lineRanged;
     const u = makeUnit(b, side, s, si, st.merge[si] ?? 1, ranged, side === 0 ? 1 + rngNext(b.r) * 2 : L - 1 - rngNext(b.r) * 2, (rngNext(b.r) * 2 - 1) * (HALF - 1));
     u.opener = 0;
+    if (b.tally) st.tally[si]!.sent += st.merge[si] ?? 1;
     if (b.record) b.events.push({ k: 'spawn', id: u.id });
   }
 }
@@ -646,8 +690,8 @@ export function stepBattle(b: Battle): void {
       x = t.x;
       z = t.z;
       hurt(b, t, s.dmg, h, false);
-      if (s.sun > 0) dot(t, (s.dmg * T.sunBurn * s.sun) / 3, 1);
-      if (s.obsidian > 0) dot(t, (s.dmg * T.obsidianBleed * s.obsidian) / 3, 2);
+      if (s.sun > 0) dot(t, (s.dmg * T.sunBurn * s.sun) / 3, 1, h.src?.squad ?? -1);
+      if (s.obsidian > 0) dot(t, (s.dmg * T.obsidianBleed * s.obsidian) / 3, 2, h.src?.squad ?? -1);
       if (s.thunder > 0) chain(b, s.side, t, s.dmg * T.thunderChain * Math.sqrt(s.thunder), 3, h);
     }
     if (s.splash > 0) splashAt(b, x, z, s.splash, s.dmg * (s.look === 5 ? 0.35 : s.tower ? 0.4 : T.splashShare), t !== null ? t.id : -1, { ...h, kb: 0.5 });
@@ -682,9 +726,10 @@ export function stepBattle(b: Battle): void {
     if (u.blind > 0) u.blind -= dt;
     if (u.dotT > 0) {
       u.dotT -= dt;
+      if (b.tally) (b.sides[1 - u.side]!.tally[u.dotBy] ?? b.sides[1 - u.side]!.fire).dealt += Math.min(u.dot * dt, Math.max(0, u.hp));
       u.hp -= u.dot * dt;
       if (u.hp <= 0) {
-        kill(b, u, { src: null, side: (1 - u.side) as 0 | 1, fromX: u.x, fromZ: u.z, kb: 0, pierce: 0, burst: 0, plain: true });
+        kill(b, u, { src: null, side: (1 - u.side) as 0 | 1, fromX: u.x, fromZ: u.z, kb: 0, pierce: 0, burst: 0, plain: true, squad: u.dotBy });
         continue;
       }
     }
@@ -771,7 +816,7 @@ export function stepBattle(b: Battle): void {
     const h: Hit = { src: u, side: u.side, fromX: u.x, fromZ: u.z, kb: u.elite ? 1.5 : 0, pierce: tr.obsidian > 0 ? T.obsidianPierce : 0, burst: tr.obsidian, plain: false };
     const tx = t.x, tz = t.z;
     hurt(b, t, dmg, h, true);
-    if (tr.obsidian > 0) dot(t, (dmg * T.obsidianBleed * tr.obsidian) / 3, 2);
+    if (tr.obsidian > 0) dot(t, (dmg * T.obsidianBleed * tr.obsidian) / 3, 2, u.squad);
     if (u.splash > 0) splashAt(b, tx, tz, u.splash, dmg * 0.3, t.id, { ...h, kb: 1.2 });
     if (u.opener > 0) {
       // 头一扑的撕裂 / 接敌的一撞
@@ -903,6 +948,23 @@ export function stepBattle(b: Battle): void {
 }
 
 /** 这一边现在还剩多少血：相对它开战时的总血量（0–1；援军、复生、召出来的也算，封顶 1）。战果分级看的就是打完那一刻的这个数 */
+/** 这一边每队兵打完（或者打到现在）的样子：出了多少、还活着多少人、活着的还剩几成血、打掉多少、打出去多少伤害 */
+export function squadResults(b: Battle, side: 0 | 1): SquadResult[] {
+  const st = b.sides[side];
+  const out: SquadResult[] = st.squads.map((s, si) => ({ squad: si, from: s.from, kind: s.kind, left: 0, hpShare: 0, ...(st.tally[si] ?? { sent: 0, kills: 0, dealt: 0 }) }));
+  const hp = out.map(() => 0), max = out.map(() => 0);
+  for (const u of b.units) {
+    if (u.side !== side || !u.alive) continue;
+    const r = out[u.squad];
+    if (r === undefined) continue;
+    r.left += st.merge[u.squad] ?? 1;
+    hp[u.squad]! += Math.max(0, u.hp);
+    max[u.squad]! += u.maxHp;
+  }
+  out.forEach((r, i) => { r.hpShare = max[i]! > 0 ? Math.min(1, hp[i]! / max[i]!) : 0; });
+  return out;
+}
+
 export function sideLeft(b: Battle, side: 0 | 1): number {
   let hp = 0;
   for (const u of b.units) if (u.side === side && u.alive) hp += u.hp;

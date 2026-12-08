@@ -3,7 +3,7 @@ import {
   axisDir, ALL_CARDS, CARD, DIFFICULTY, EMPIRES, HEX_COUNT, MAX_ACTS, PRESETS, TUNE, beginBattle, bestSwap, canDemolish, canMerge, canMove, canPlace, cardsIn, cloneBoard, createBattle, createMeta, createRng, createRun, deckWeights, decreeDirs, demolish, demolishRefund, drop, dropKind,
   endBattle, evalPlayer, evaluate, expand, findWalls, generateBoard, growRival, isOpening, linkTarget, lootLevel, lootPool, merge, mergeRefund, move, parseMeta, place, playerTier, preset, rankOf, previewDrop, previewPlace, recordRun, redraw, redrawCost, redrawPrice, rngInt, rotate, runBattle,
   runCascade, sell, serializeMeta, stackOnlyHalf, stepBattle, takeLoot, tierMul, tierOf, upgrade, upgradeCost, validHexes,
-  EMPIRE_CARDS, RECIPES, planCard, recipeProgressed, recipeStates, recipesHelped, recipesShown, sideLeft, spoilLevel, spoilPlan,
+  EMPIRE_CARDS, RECIPES, planCard, powerSplit, recipeProgressed, recipeStates, recipesHelped, recipesShown, sideLeft, spoilLevel, spoilPlan, squadResults, troopPowerLeft,
 } from './index';
 import type { Board, CardType, Squad } from './index';
 
@@ -1046,5 +1046,119 @@ describe('战场', () => {
     };
     expect(fight(15)).toBeGreaterThan(12);
     expect(fight(30)).toBe(0);
+  });
+});
+
+describe('战报的账：只记录，不改结果', () => {
+  /** 一场仗打完之后的全部状态：每个兵在哪、多少血、盾、朝向，弹丸，时间，谁赢，随机数走到哪 */
+  const snapshot = (b: ReturnType<typeof createBattle>): string => JSON.stringify({
+    t: b.t, tick: b.tick, winner: b.winner, low: b.lowShare, r: b.r,
+    units: b.units.map((u) => [u.id, u.side, u.kind, u.x, u.z, u.hp, u.shield, u.alive, u.face, u.hits, u.heads, u.dot, u.dotT, u.mummy, u.deadT]),
+    shots: b.shots.length, sides: b.sides.map((s) => [s.alive, s.pending, s.miracle, s.casts, s.bounty, s.moon, s.ward]),
+  });
+  const fights = (): { a: ReturnType<typeof evaluate>; b: ReturnType<typeof evaluate>; ea: (typeof EMPIRES)[number]; eb: (typeof EMPIRES)[number]; seed: number }[] => {
+    const out = [];
+    for (let i = 0; i < PRESETS.length; i++) {
+      const p = PRESETS[i]!, q = PRESETS[(i + 2) % PRESETS.length]!;
+      out.push({ a: evaluate(p.board, p.empire, 2.4), b: evaluate(q.board, q.empire, 2), ea: p.empire, eb: q.empire, seed: 40 + i });
+    }
+    return out;
+  };
+
+  it('记账开着和关着，同一个种子的仗一模一样（逐个兵的位置、血量、随机数状态都相同）', () => {
+    for (const f of fights()) {
+      const run = (tally: boolean): string => {
+        const b = createBattle({ ev: f.a, empire: f.ea, tier: 2.4, stat: 1 }, { ev: f.b, empire: f.eb, tier: 2, stat: 1.14 }, f.seed, { autoPlayer: true, tally });
+        runBattle(b);
+        return snapshot(b);
+      };
+      expect(run(true)).toBe(run(false));
+    }
+  });
+
+  it('账对得上：打死的人数加起来就是输的一方出过的全部人数；剩的人不超过出的人；关着的时候什么都不记', () => {
+    let wipes = 0;
+    for (const f of fights()) {
+      const b = createBattle({ ev: f.a, empire: f.ea, tier: 2.4, stat: 1 }, { ev: f.b, empire: f.eb, tier: 2, stat: 1.14 }, f.seed, { autoPlayer: true });
+      runBattle(b);
+      const w = b.winner as 0 | 1, l = (1 - w) as 0 | 1;
+      const win = squadResults(b, w), lose = squadResults(b, l);
+      for (const r of [...win, ...lose]) {
+        expect(r.left).toBeLessThanOrEqual(r.sent + 1e-6);
+        expect(r.hpShare).toBeGreaterThanOrEqual(0);
+        expect(r.hpShare).toBeLessThanOrEqual(1);
+        expect(r.dealt).toBeGreaterThanOrEqual(0);
+      }
+      if (b.t >= TUNE.battleTimeout) continue;
+      wipes++;
+      // 输的一方全倒了（没有还在等着爬起来的）：赢的一方各队加上建筑火力打掉的，正好是它出过的人数
+      const sent = lose.reduce((s, r) => s + r.sent, 0);
+      const kills = win.reduce((s, r) => s + r.kills, 0) + b.sides[w].fire.kills;
+      expect(lose.reduce((s, r) => s + r.left, 0)).toBe(0);
+      expect(kills).toBeCloseTo(sent, 4);
+      expect(win.reduce((s, r) => s + r.dealt, 0) + b.sides[w].fire.dealt).toBeGreaterThan(0);
+    }
+    expect(wipes).toBeGreaterThan(2);
+    const f = fights()[0]!;
+    const off = createBattle({ ev: f.a, empire: f.ea, tier: 2.4, stat: 1 }, { ev: f.b, empire: f.eb, tier: 2, stat: 1.14 }, f.seed, { autoPlayer: true, tally: false });
+    runBattle(off);
+    for (const s of off.sides) {
+      expect(s.fire).toEqual({ kills: 0, dealt: 0 });
+      for (const t of s.tally) expect([t.kills, t.dealt]).toEqual([0, 0]);
+    }
+  });
+
+  it('一边超过 150 人并兵之后，人数还是按真的算', () => {
+    const line: Squad = { kind: 'line', count: 400, hp: 1, dmg: 1, rate: 1, armor: 0, shield: 0, traits: { bronze: 0, sun: 0, bandage: 0, obsidian: 0, thunder: 0 }, opener: 0, from: 1, surge: false };
+    const army = (n: number) => ({ ...evaluate(blank(), 'qin'), squads: [{ ...line, count: n }], units: 0 });
+    const b = createBattle({ ev: army(400), empire: 'qin', tier: 1, stat: 1 }, { ev: army(120), empire: 'egypt', tier: 1, stat: 1 }, 9, {});
+    expect(b.units.filter((u) => u.side === 0).length).toBeLessThanOrEqual(TUNE.sideCap);
+    expect(squadResults(b, 0)[0]!.left).toBeCloseTo(400, 6);
+    b.auto = [false, false];
+    runBattle(b);
+    expect(b.winner).toBe(0);
+    const me = squadResults(b, 0)[0]!;
+    expect(me.sent).toBe(400);
+    expect(me.kills).toBeCloseTo(120, 6);
+    expect(me.left).toBeGreaterThan(150);
+  });
+
+  it('战力拆成"兵"和"建筑的火力"两块，加起来就是界面上的战力；满员满血时"还剩的兵"等于战前的"兵"', () => {
+    for (const p of PRESETS) {
+      for (const tier of [1, 1.6, 3]) {
+        const ev = evaluate(p.board, p.empire, tier);
+        const s = powerSplit(ev, tier);
+        expect(s.troops + s.fire).toBeCloseTo(ev.power, 6);
+        expect(s.troops).toBeGreaterThan(0);
+        expect(troopPowerLeft(ev, tier, ev.squads.map((q) => ({ count: q.count, hp: 1 })))).toBeCloseTo(s.troops, 6);
+        // 人少了、血少了，这个数都往下走；人死光了是 0
+        expect(troopPowerLeft(ev, tier, ev.squads.map((q) => ({ count: q.count / 2, hp: 1 })))).toBeCloseTo(s.troops / 2, 6);
+        expect(troopPowerLeft(ev, tier, ev.squads.map((q) => ({ count: q.count, hp: 0.25 })))).toBeCloseTo(s.troops / 2, 6);
+        expect(troopPowerLeft(ev, tier, ev.squads.map(() => ({ count: 0, hp: 0 })))).toBe(0);
+      }
+    }
+  });
+
+  it('战报上带着这本账：战前的兵 + 建筑火力 = 开战前的战力；存在 run.last 里的那一份不带（存档不变）', () => {
+    const run = createRun(11, 'qin', 0);
+    if (isOpening(run)) takeLoot(run, 0);
+    const before = evalPlayer(run).power;
+    const b = beginBattle(run, false, true)!;
+    runBattle(b);
+    const rep = endBattle(run, b);
+    expect(rep.power).toBeDefined();
+    expect(rep.power!.troops[0] + rep.power!.fire[0]).toBeCloseTo(before, 6);
+    expect(rep.power!.left[rep.won ? 1 : 0]).toBeLessThan(rep.power!.troops[rep.won ? 1 : 0] + 1e-6);
+    if (b.t < TUNE.battleTimeout) expect(rep.power!.left[rep.won ? 1 : 0]).toBe(0);
+    expect(rep.squads!.length).toBeGreaterThan(0);
+    expect(rep.squads!.length).toBeLessThanOrEqual(3);
+    for (const q of rep.squads!) {
+      expect(q.card).not.toBeNull();
+      expect(q.left).toBeLessThanOrEqual(q.sent);
+    }
+    expect(run.last).toBeDefined();
+    expect(run.last!.power).toBeUndefined();
+    expect(run.last!.squads).toBeUndefined();
+    expect(run.last!.grade).toBe(rep.grade);
   });
 });

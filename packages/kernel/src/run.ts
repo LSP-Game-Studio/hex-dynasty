@@ -5,10 +5,10 @@ import { CARD, DIFFICULTY, EMPIRE, EMPIRES, EMPIRE_CARDS, MAX_LEVEL, TUNE } from
 import type { CardType, Empire } from './content';
 import { ARCS, HEX_COUNT, buildable, cardsIn, clearHex, cloneBoard, generateBoard, swapHexes } from './board';
 import type { Board } from './board';
-import { evaluate, rankOf, tierOf } from './rules';
-import type { Eval } from './rules';
-import { createBattle, runBattle, sideLeft } from './battle';
-import type { Battle } from './battle';
+import { evaluate, powerSplit, rankOf, tierOf, troopPowerLeft } from './rules';
+import type { Eval, UnitKind } from './rules';
+import { createBattle, runBattle, sideLeft, squadResults } from './battle';
+import type { Battle, SquadResult } from './battle';
 import { BALANCED, aimHex, applyPlace, bestPlacement, bestSwap, drawCard, giftRival, growRival, rivalRank, rivalTier, rotChoices } from './ai';
 import type { Rival } from './ai';
 import { createRng, rngInt } from './rng';
@@ -40,6 +40,14 @@ export interface Report {
   lowShare: number;
   /** 这一年飞升到了第几阶（0 = 没有） */
   ascended: number;
+  /**
+   * 两边的战力账，[己方, 对手]，和界面上的战力是同一把尺（对手的已经乘了难度）：
+   * troops + fire = 开战前界面上写的那个战力（兵 + 建筑的火力和后援）；left = 打完之后还活着的兵值多少。
+   * 只在刚打完的那份战报上有；存在 run.last 里的那一份不带（存档不变）。
+   */
+  power?: { troops: [number, number]; fire: [number, number]; left: [number, number] };
+  /** 己方人数最多的几路（最多三路，按出兵人数排）：哪一格的哪座建筑、出了多少（含援军）、还剩多少、打掉对面多少人 */
+  squads?: { hex: number; card: CardType | null; kind: UnitKind; sent: number; left: number; kills: number }[];
 }
 export interface Run {
   v: 2;
@@ -482,6 +490,19 @@ export function endBattle(run: Run, b: Battle): Report {
   const won = b.winner === 0;
   const rv = run.rivals[run.target]!;
   const pe = evalPlayer(run);
+  // 战报上的战力账：岛还是开战那一刻的岛（建造阶段之后就没动过），所以这里重算的和开战前界面上写的是同一个数
+  const stat = DIFFICULTY[run.diff]!.stat;
+  const re = evalRival(run, run.target);
+  const mine = squadResults(b, 0), theirs = squadResults(b, 1);
+  const ps = powerSplit(pe, playerRank(run)), rs = powerSplit(re, rivalRank(rv));
+  const live = (list: SquadResult[]): { count: number; hp: number }[] => list.map((x) => ({ count: x.left, hp: x.hpShare }));
+  const power: NonNullable<Report['power']> = {
+    troops: [ps.troops, rs.troops * stat],
+    fire: [ps.fire, rs.fire * stat],
+    left: [troopPowerLeft(pe, playerRank(run), live(mine)), troopPowerLeft(re, rivalRank(rv), live(theirs)) * stat],
+  };
+  const squads = mine.filter((x) => x.sent > 0).sort((x, y) => y.sent - x.sent || x.squad - y.squad).slice(0, 3)
+    .map((x) => ({ hex: x.from, card: run.board.hexes[x.from]?.card ?? null, kind: x.kind, sent: Math.round(x.sent), left: Math.round(x.left), kills: Math.round(x.kills) }));
   const bounty = Math.round(b.sides[0].bounty);
   let gold = pe.gold + bounty, oracle = pe.oracle, conquered = false;
   // 战果分级：看打完那一刻赢的一方还剩多少血。只动战利品和抚恤，墙和心照旧
@@ -502,8 +523,9 @@ export function endBattle(run: Run, b: Battle): Report {
   run.gold += gold;
   run.oracle += oracle;
   const after = playerTier(run);
-  const rep: Report = { won, grade, left, standing: [b.sides[0].alive, b.sides[1].alive], rival: run.target, conquered, gold, oracle, bounty, seconds: b.t, lowShare: b.lowShare, ascended: after > before ? after : 0 };
-  run.last = rep;
+  const base: Report = { won, grade, left, standing: [b.sides[0].alive, b.sides[1].alive], rival: run.target, conquered, gold, oracle, bounty, seconds: b.t, lowShare: b.lowShare, ascended: after > before ? after : 0 };
+  const rep: Report = { ...base, power, squads };
+  run.last = base;
   run.news = null;
   if (run.hearts <= 0) { run.phase = 'lost'; return rep; }
   if (run.wins >= WINS_NEEDED) { run.phase = 'won'; return rep; }

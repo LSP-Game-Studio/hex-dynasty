@@ -14,7 +14,7 @@ import {
   evalRival, expand, growRival, hpShare, isOpening, mergeRefund, parseMeta, redrawCost, upgradeCost, place, playerRank, playerTier, preset, previewDrop, previewPlace, recordRun, redraw, rivalRank, rivalTier, rotChoices, rotate, sell, serializeMeta, setTarget, stackOnlyHalf, stepBattle, takeLoot,
   recipeProgressed, recipeStates, recipesShown, spoilLevel, spoilPlan, traitCount, upgrade,
 } from '@hex/kernel';
-import type { Battle, Board, CardType, Cascade, Empire, Eval, Meta, Pulse, RecipeState, Report, Rival, Run, SpoilPlan, Trait } from '@hex/kernel';
+import type { Battle, Board, CardType, Cascade, Empire, Eval, Meta, Pulse, RecipeState, Report, Rival, Run, SpoilPlan, Trait, UnitKind } from '@hex/kernel';
 import type { Sound } from './audio';
 import { buildHud } from './hud';
 import type { Banner } from './banners';
@@ -167,6 +167,10 @@ export class Game implements HudHost {
   private readonly world: World;
   private readonly icons: Set<string>;
   private paramSpeed: number;
+  /** ?hover=exact：试放的浮窗用改之前的那一版（战力、人数各一行精确的数） */
+  readonly classicFloat: boolean;
+  /** 正按着 Alt：浮窗和预告里的战力差写出精确的数 */
+  private alt = false;
   private readonly seedParam: number | null;
   private readyResolve: (() => void) | null = null;
   private last = 0;
@@ -212,6 +216,7 @@ export class Game implements HudHost {
     this.icons = new Set(Object.keys(o.icons?.sprites ?? {}));
     this.paramSpeed = Math.max(0.1, Number(o.params.get('speed') ?? 1) || 1);
     world.behind = o.params.get('cam') === 'behind';
+    this.classicFloat = o.params.get('hover') === 'exact';
     const sp = o.params.get('seed');
     this.seedParam = sp !== null ? Number(sp) >>> 0 : null;
     this.titleDiff = Math.min(meta.unlocked, 0);
@@ -441,7 +446,17 @@ export class Game implements HudHost {
       for (const t of TRAITS) if (st.traits[t] > 0 && (old === null || old[t] <= 0)) gained.add(t);
     });
     const sum = (e: Eval): number => e.cascade.acts.reduce((s, a) => s + a, 0);
-    return { hex, x: p.x / u, y: p.y / u, dPower: after.power - ev.power, dGold: after.gold - ev.gold, dOracle: after.oracle - ev.oracle, dUnits: after.units - ev.units, dActs: sum(after) - sum(ev), traits: TRAITS.filter((t) => gained.has(t)), ...o };
+    // 每种兵多几个、少几个（浮窗的头一行说的就是这个）
+    const head = new Map<UnitKind, number>();
+    for (const s of after.squads) head.set(s.kind, (head.get(s.kind) ?? 0) + s.count);
+    for (const s of ev.squads) head.set(s.kind, (head.get(s.kind) ?? 0) - s.count);
+    const troops = [...head.entries()].filter(([, d]) => Math.round(d) !== 0).map(([kind, d]) => ({ kind, d: Math.round(d) })).sort((a, b) => Math.abs(b.d) - Math.abs(a.d));
+    return { hex, x: p.x / u, y: p.y / u, troops, dPower: after.power - ev.power, dGold: after.gold - ev.gold, dOracle: after.oracle - ev.oracle, dUnits: after.units - ev.units, dActs: sum(after) - sum(ev), traits: TRAITS.filter((t) => gained.has(t)), ...o };
+  }
+
+  /** 战力差要不要写精确的数：按着 Alt，或者用的是改之前的浮窗 */
+  get exactPower(): boolean {
+    return this.alt || this.classicFloat;
   }
 
   /** 正在出营列阵 */
@@ -1176,10 +1191,23 @@ export class Game implements HudHost {
     }, { passive: false });
     c.addEventListener('contextmenu', (e) => e.preventDefault());
     window.addEventListener('keydown', (e) => {
+      if (e.code === 'AltLeft' || e.code === 'AltRight') {
+        // 按住 Alt：战力差写出精确的数（浏览器会拿 Alt 去点菜单栏，拦掉）
+        e.preventDefault();
+        if (!this.alt) { this.alt = true; this.dirty = true; }
+        return;
+      }
       if (e.repeat) return;
       this.key(e.code);
       if (e.code === 'Space' || e.code === 'Tab') e.preventDefault();
     });
+    const altUp = (): void => {
+      if (this.alt) { this.alt = false; this.dirty = true; }
+    };
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'AltLeft' || e.code === 'AltRight') { e.preventDefault(); altUp(); }
+    });
+    window.addEventListener('blur', altUp);
   }
 
   private cancel(): void {

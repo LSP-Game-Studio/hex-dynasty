@@ -99,7 +99,19 @@ interface UnitView {
   /** 上一帧是不是倒着的；从倒着到站起来的那一刻（爬起来的片段从这儿放） */
   down: boolean;
   upT: number;
+  /** 这一帧画在世界的哪儿（旗挂在一队兵的正中） */
+  wx: number;
+  wz: number;
 }
+/** 出营时一个兵走的路：start 什么时候出门（出营列阵的进度 0–1）、z 走哪条道（战场的横向）、inX 道口、nearX 沿道走到哪儿再散开站位 */
+interface Road {
+  start: number;
+  z: number;
+  inX: number;
+  nearX: number;
+}
+/** 出营的路走多久（占出营列阵头两拍的多少） */
+const MUSTER_TRAVEL = 0.5;
 interface ShotView {
   inst: Instance;
   shot: Shot;
@@ -149,9 +161,13 @@ export class World {
   private battleDistance = 32;
   /** 机位跟得多快（出营列阵时跟着倍速走，快进的时候镜头也得到位） */
   camRate = 1;
+  /** 整场仗都从自己军队的身后看（?cam=behind，对照用） */
+  behind = false;
   private aspectFit = 1;
   private battleTick = -1;
   private warmQueue: UnitLook[] = [];
+  private roads: { battle: Battle; of: Map<number, Road> } | null = null;
+  private readonly path = new Float64Array(8);
   private paradeList: { inst: Instance; skin: SkinnedInstance | null; look: UnitLook; anim: AnimName; time: number; live: boolean }[] = [];
 
   private constructor(
@@ -488,7 +504,7 @@ export class World {
     this.battleDistance = 22 + 10 * Math.min(1, Math.max(0, (units - 30) / 170));
   }
 
-  /** zoom：战场机位再拉远多少倍（出营列阵时拉远一点，把两边的岛都收进来） */
+  /** zoom：战场机位再拉远多少倍；出营列阵（muster）时是第几拍（1 出营、2 推进、3 列阵） */
   setView(view: View, rival: number, snap = false, zoom = 1): void {
     this.view = view;
     this.rival = rival;
@@ -502,12 +518,24 @@ export class World {
       g.distance = view === 'ritual' ? 22.5 : 26;
       this.shadowBox(0, 0, 7.5);
     } else if (view === 'muster') {
-      // 出营：机位还留在自己岛上，往战场那一侧偏一点、压低一点，看各座兵营往外出兵
-      g.target = [dx * 3.4, 0, dz * 3.4 + 0.35];
-      g.pitch = (45 * Math.PI) / 180;
-      g.yaw = 0;
-      g.distance = 25;
-      this.shadowBox(dx * 3.4, dz * 3.4, 12);
+      // 出营列阵：机位在自己军队的身后上方，顺着进攻的方向看（打中间的对手不用转，打两侧的转 38°）——
+      // 岛上靠左的兵营，兵就走在画面的左路，和内核摆阵的左右是同一个左右。三拍之间只平移、拉远，不再转。
+      //   1 出营：自己的城在画面下半，看各座兵营排成纵队走出来；2 推进：跟到阵位；3 列阵：拉远，对手的阵在远处
+      const beat = Math.max(1, Math.min(3, Math.round(zoom)));
+      const along = beat === 1 ? 5.2 : beat === 2 ? R0 + 6 : R0 + 14;
+      g.target = [dx * along, 0, dz * along];
+      g.pitch = ((beat === 3 ? 39 : 45) * Math.PI) / 180;
+      g.yaw = -a - HALF_PI;
+      g.distance = beat === 1 ? 27 : beat === 2 ? 25 : 42;
+      this.shadowBox(dx * along, dz * along, beat === 3 ? 27 : 14);
+    } else if (this.behind && view === 'battle') {
+      // ?cam=behind：整场都从身后看、不转（对照用）
+      const [cx, cz] = this.fieldToWorld(rival, L / 2 - 3, 0);
+      g.target = [cx, 0, cz];
+      g.pitch = (40 * Math.PI) / 180;
+      g.yaw = -a - HALF_PI;
+      g.distance = (this.battleDistance + 12) * zoom;
+      this.shadowBox(cx, cz, 27);
     } else if (view === 'scout') {
       const [cx, cz] = this.rivalCenter(rival);
       g.target = [cx, 0, cz + 0.35];
@@ -593,6 +621,75 @@ export class World {
     const f = u.maxHp > 0 ? u.hp / u.maxHp : 1;
     return f < WEAR_HURT ? 2 : f < WEAR_ARMOR ? 1 : 0;
   }
+  /**
+   * 出营的时候这个兵走哪条路、什么时候出门。一仗算一次：
+   * 同一座兵营的兵是一路纵队（两人并排），沿着自己那条道走——道就是内核摆阵时这一队站的那一条（按兵营在岛上的左右排开）；
+   * 打头的（站得最靠前的）先出门，一座一座兵营从左到右错开一点。
+   */
+  private roadOf(b: Battle, u: Unit): Road {
+    if (this.roads?.battle !== b) {
+      const of = new Map<number, Road>();
+      for (const side of [0, 1] as const) {
+        const squads = new Map<number, Unit[]>();
+        for (const x of b.units) if (x.side === side) (squads.get(x.squad) ?? squads.set(x.squad, []).get(x.squad)!).push(x);
+        const lanes = [...squads.entries()].map(([si, list]) => ({ si, list, z: list.reduce((n, x) => n + x.z, 0) / list.length })).sort((p, q) => p.z - q.z);
+        lanes.forEach(({ list, z }, order) => {
+          const front = side === 0 ? 1 : -1;
+          list.sort((p, q) => (q.x - p.x) * front);
+          const back = list[list.length - 1]!.x;
+          // 一队里站得很散的（巨像、胡狼守卫散在阵前；豹武士分在两翼）各走各的道
+          const loose = list.some((x) => Math.abs(x.z - z) > 2.4);
+          const begin = Math.min(0.2, order * Math.min(0.04, 0.2 / Math.max(1, lanes.length)));
+          const each = Math.min(0.022, 0.26 / Math.max(1, list.length));
+          list.forEach((x, rank) => {
+            const file = loose ? 0 : (rank % 2 === 0 ? -1 : 1) * 0.2 * x.scale;
+            const lz = (loose ? x.z : z) + file;
+            const inX = side === 0 ? 0.3 : L - 0.3;
+            const nearX = side === 0 ? Math.max(inX, back - 0.7) : Math.min(inX, back + 0.7);
+            of.set(x.id, { start: begin + each * rank, z: lz, inX, nearX });
+          });
+        });
+      }
+      this.roads = { battle: b, of };
+    }
+    return this.roads.of.get(u.id) ?? { start: 0, z: u.z, inX: u.x, nearX: u.x };
+  }
+
+  /**
+   * 每一队兵（一座兵营出来的）现在在屏幕上的哪儿：画面上看得见的那些兵的正中、头顶上方。给界面挂旗用。
+   * n = 画面上这一队有几个看得见的。
+   */
+  squadAnchors(b: Battle, w: number, h: number): { side: 0 | 1; squad: number; x: number; y: number; n: number }[] {
+    const sum = new Map<number, { side: 0 | 1; squad: number; x: number; z: number; top: number; n: number }>();
+    const seen: { key: number; x: number; z: number }[] = [];
+    for (const u of b.units) {
+      const v = this.units.get(u.id);
+      if (v === undefined || !v.inst.visible || !u.alive) continue;
+      const key = u.side * 1000 + u.squad;
+      let e = sum.get(key);
+      if (e === undefined) sum.set(key, (e = { side: u.side, squad: u.squad, x: 0, z: 0, top: 0, n: 0 }));
+      e.x += v.wx;
+      e.z += v.wz;
+      e.top = Math.max(e.top, u.scale * UNIT_SCALE * 1.15);
+      e.n++;
+      seen.push({ key, x: v.wx, z: v.wz });
+    }
+    const out: { side: 0 | 1; squad: number; x: number; y: number; n: number }[] = [];
+    for (const [key, e] of sum) {
+      // 旗挂在离这一队正中最近的那个兵头上：一队兵分成两拨的时候（弓手在后、步兵在前）旗不会悬在两拨中间的空地上
+      const cx = e.x / e.n, cz = e.z / e.n;
+      let bx = cx, bz = cz, bd = Infinity;
+      for (const q of seen) {
+        if (q.key !== key) continue;
+        const d = (q.x - cx) * (q.x - cx) + (q.z - cz) * (q.z - cz);
+        if (d < bd) { bd = d; bx = q.x; bz = q.z; }
+      }
+      const p = this.r.camera.worldToScreen([bx, e.top + 0.35, bz], w, h);
+      out.push({ side: e.side, squad: e.squad, x: p.x, y: p.y, n: e.n });
+    }
+    return out;
+  }
+
   /** 这一帧走了多远：跑的步子跟着走过的路走（脚不打滑） */
   private step(v: UnitView, wx: number, wz: number, s: number): void {
     if (!Number.isNaN(v.px)) v.stride += (Math.min(1, Math.hypot(wx - v.px, wz - v.pz)) / Troops.stride(s * TROOP_SCALE)) * Troops.runSeconds();
@@ -648,6 +745,7 @@ export class World {
     for (const s of this.shots) s.inst.remove();
     this.shots = [];
     this.battleTick = -1;
+    this.roads = null;
     for (const bar of this.hpBars) bar.visible = false;
     this.hpBarsUsed = 0;
   }
@@ -799,7 +897,7 @@ export class World {
       const key = unitKey(o);
       if (v === undefined) {
         if (!u.alive && !waiting && b.tick - this.battleTick > 2) continue;
-        v = { ...this.spawnUnit(o), key, wear: o.wear, x0: u.x, z0: u.z, x1: u.x, z1: u.z, tick: b.tick, seed: (u.id * 0.618034) % 1, px: NaN, pz: NaN, stride: 0, down: !u.alive, upT: -9 };
+        v = { ...this.spawnUnit(o), key, wear: o.wear, x0: u.x, z0: u.z, x1: u.x, z1: u.z, tick: b.tick, seed: (u.id * 0.618034) % 1, px: NaN, pz: NaN, stride: 0, down: !u.alive, upT: -9, wx: 0, wz: 0 };
         this.units.set(u.id, v);
       } else if (v.key !== key) {
         // 换了打扮（掉甲、带伤、裹着绷带爬起来、九头蛇多长一个头）：只换实例，走到哪、动作放到哪都接着
@@ -823,23 +921,39 @@ export class World {
       const st = b.sides[u.side];
       const skin = v.skin;
       if (muster < 1) {
-        // 出营：从自己那座兵营出来（一座兵营一座兵营地错开，一队里再错开一点），跑到阵位；刚出门的时候从小长到大
-        const p = Math.max(0, Math.min(1, (muster - 0.2 * ((u.squad * 0.37) % 1) - 0.08 * v.seed) / 0.72));
+        // 出营：从自己那座兵营出来，一座兵营一路纵队，沿着自己那条道走到阵位（打头的先出门）；刚出门的时候从小长到大
+        const road = this.roadOf(b, u);
+        const p = Math.max(0, Math.min(1, (muster - road.start) / MUSTER_TRAVEL));
         v.inst.visible = p > 0;
         if (p <= 0) continue;
         const from = this.hexWorld(u.side, st.squads[u.squad]?.from ?? 0);
-        // 一座兵营出来的兵不从同一个点冒出来：在那一格里散开一点，人多的时候看得出是一群人
-        const ang = v.seed * 6.2832 * 7, rad = 0.62 * Math.sqrt((v.seed * 13.37) % 1);
-        const fx0 = from[0] + Math.cos(ang) * rad, fz0 = from[2] + Math.sin(ang) * rad;
-        const e = p * p * (3 - 2 * p);
-        const tx = wx, tz = wz;
-        wx = fx0 + (tx - fx0) * e;
-        wz = fz0 + (tz - fz0) * e;
-        if (p < 0.98) ry = -Math.atan2(tz - fz0, tx - fx0);
-        s *= Math.min(1, 0.35 + p * 4);
+        // 路：兵营门口 → 自己那条道的道口 → 沿着道走到自己那一排后面 → 站到阵位上
+        const pts = this.path;
+        pts[0] = from[0]; pts[1] = from[2];
+        [pts[2], pts[3]] = this.fieldToWorld(k, road.inX, road.z);
+        [pts[4], pts[5]] = this.fieldToWorld(k, road.nearX, road.z);
+        pts[6] = wx; pts[7] = wz;
+        let total = 0;
+        for (let i = 0; i < 3; i++) total += Math.hypot(pts[i * 2 + 2]! - pts[i * 2]!, pts[i * 2 + 3]! - pts[i * 2 + 1]!);
+        let left = p * (2 - p) * total;
+        for (let i = 0; i < 3; i++) {
+          const x0 = pts[i * 2]!, z0 = pts[i * 2 + 1]!, x1 = pts[i * 2 + 2]!, z1 = pts[i * 2 + 3]!;
+          const len = Math.hypot(x1 - x0, z1 - z0);
+          if (left <= len || i === 2) {
+            const f = len > 1e-6 ? Math.min(1, left / len) : 1;
+            wx = x0 + (x1 - x0) * f;
+            wz = z0 + (z1 - z0) * f;
+            if (p < 0.98 && len > 1e-3) ry = -Math.atan2(z1 - z0, x1 - x0);
+            break;
+          }
+          left -= len;
+        }
+        s *= Math.min(1, 0.35 + p * 5);
         v.inst.flash = st.squads[u.squad]?.surge === true ? 0.3 : 0;
         v.inst.dissolve = 0;
         v.inst.setTint(1, 1, 1);
+        v.wx = wx;
+        v.wz = wz;
         if (skin !== null) {
           this.step(v, wx, wz, s);
           if (p < 0.98) this.troops.pose(skin, o, 'run', v.stride);
@@ -900,6 +1014,8 @@ export class World {
           else if (u.moving) T.pose(skin, o, 'run', v.stride);
           else T.pose(skin, o, 'idle', t + v.seed * 2.6);
         }
+        v.wx = wx;
+        v.wz = wz;
         // 挨打：往后仰一下
         skin.setMatrix(trs(this.m, wx, y, wz, ry + HALF_PI, u.alive ? -0.2 * hit : 0, 0, s * TROOP_SCALE));
       } else {
@@ -935,6 +1051,8 @@ export class World {
             v.inst.dissolve = Math.max(0, Math.min(1, (t - u.deadT - 0.45) / 0.8));
           }
         }
+        v.wx = wx;
+        v.wz = wz;
         const wide = s * (1 + (1 - sq) * 0.6);
         v.inst.setMatrix(trs(this.m, wx, y, wz, ry, rx, rz, wide, s * sq, wide));
       }
@@ -991,10 +1109,13 @@ export class World {
    * live = 每个都把自己的片段循环着放（看动作）；不然定在那一刻（截图）。zoom = 机位拉近多少倍，row = 机位对着第几排。
    * page = 摆哪一批：0 四国的步兵、弓手、近卫（十二排），1 八种专属的兵（八排）。wear = 打到第几档；tier = 神格阶；traits = 带上词条的打扮。off = 撤掉。
    */
-  parade(o: { off?: boolean; live?: boolean; page?: number; zoom?: number; row?: number; wear?: number; tier?: number; traits?: boolean } = {}): number {
+  parade(o: { off?: boolean; live?: boolean; page?: number; zoom?: number; row?: number; wear?: number; tier?: number; traits?: boolean; mummy?: boolean } = {}): number {
     for (const p of this.paradeList) p.inst.remove();
     this.paradeList = [];
-    if (o.off === true) return 0;
+    if (o.off === true) {
+      this.setView('build', this.rival, true);
+      return 0;
+    }
     const kinds: { kind: UnitKind; ranged: boolean; owner: Empire }[] = [];
     if ((o.page ?? 0) === 0) for (const e of ['egypt', 'aztec', 'qin', 'greece'] as const) kinds.push({ kind: 'line', ranged: false, owner: e }, { kind: 'line', ranged: true, owner: e }, { kind: 'guard', ranged: false, owner: e });
     else {
@@ -1006,7 +1127,7 @@ export class World {
     const k = this.rival, [dx, dz] = this.dir(k), base = Math.atan2(dz, dx);
     for (const side of [0, 1] as const) {
       kinds.forEach((kd, row) => {
-        const look: UnitLook = { ...kd, ally: side === 0, tier: o.tier ?? 1, bronze: o.traits === true, obsidian: o.traits === true, thunder: o.traits === true, mummy: false, heads: 2, wear: isHumanoid(kd.kind) ? o.wear ?? 0 : 0 };
+        const look: UnitLook = { ...kd, ally: side === 0, tier: o.tier ?? 1, bronze: o.traits === true, obsidian: o.traits === true, thunder: o.traits === true, mummy: o.mummy === true, heads: 2, wear: isHumanoid(kd.kind) && o.mummy !== true ? o.wear ?? 0 : 0 };
         const scale = (kd.kind === 'sphinx' ? 2.3 : kd.kind === 'colossus' ? 2.4 : kd.kind === 'hydra' ? 2.2 : kd.kind === 'serpent' ? 2.0 : kd.kind === 'anubis' ? 1.5 : kd.kind === 'hoplite' ? 1.12 : kd.kind === 'jaguar' ? 0.92 : 1) * UNIT_SCALE;
         cols.forEach((c, i) => {
           const fx = side === 0 ? 3 + i * 1.9 : L - 3 - i * 1.9, fz = -TUNE.fieldHalf + 0.4 + row * gap;
@@ -1037,7 +1158,9 @@ export class World {
 
   update(dt: number, aspect: number): void {
     this.time += dt;
-    for (let k = 0; k < 2 && this.warmQueue.length > 0; k++) {
+    // 一帧里搭几个看花了多少工夫：头一个总要搭，之后超过 4 毫秒就留到下一帧
+    const warmFrom = performance.now();
+    for (let k = 0; this.warmQueue.length > 0 && (k === 0 || performance.now() - warmFrom < 4); k++) {
       const w = this.warmQueue.shift()!;
       if (isHumanoid(w.kind)) this.troops.warm(w);
       else this.mesh(`unit|${unitKey(w)}`, () => unitGeo(w, SIDE_FLAG[w.ally ? 0 : 1]));
@@ -1079,6 +1202,17 @@ export class World {
   /** 画面上现在有多少个兵的实例（验收用） */
   get unitCount(): number {
     return this.units.size;
+  }
+  /** 读数（验收用）：带骨骼的兵有几个、三档破损各几个、动作表一共切了多少档姿势（不跟人数走）、机位现在朝哪 */
+  get troopStats(): { skinned: number; wear: [number, number, number]; poses: number; yaw: number; pitch: number } {
+    const wear: [number, number, number] = [0, 0, 0];
+    let skinned = 0;
+    for (const v of this.units.values()) {
+      if (v.skin === null) continue;
+      skinned++;
+      wear[Math.max(0, Math.min(2, v.wear))]!++;
+    }
+    return { skinned, wear, poses: this.troops.poses, yaw: this.r.camera.yaw, pitch: this.r.camera.pitch };
   }
   /** 仪式期间排着队等着搭的网格还剩几个 */
   get warming(): number {

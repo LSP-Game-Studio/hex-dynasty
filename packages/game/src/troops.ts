@@ -118,6 +118,31 @@ const CONE = (r: number, h: number, col: Vec3, x = 0, y = 0, z = 0, sides = 5): 
 const DISC = (r: number, t: number, col: Vec3, sides = 12): Geo => cyl({ r0: r, r1: r, h: t, sides, col: c3(col), smooth: true }).translate(0, -t / 2, 0).rotX(Math.PI / 2);
 const glow = (g: Geo): Geo => g.setMat(MAT_GLOW);
 
+/**
+ * 一根骨头上的那一块，焊接、算法线、烘明暗之后的样子。搭一个身子的工夫大半花在这里，而掉了甲的、敌我的、带词条的打扮之间
+ * 多数骨头上的那一块是一模一样的（腿、胳膊、腰），所以按"哪根骨头 + 这一块长什么样"记下来，一样的不再搭第二遍。
+ */
+const PART_CACHE = new Map<string, MeshData>();
+function partMesh(joint: number, geo: Geo): MeshData {
+  // 这一块长什么样：位置、颜色、材质挨个揉成一个数（两个 32 位的，撞上的机会可以不计）
+  let h1 = 0x811c9dc5 ^ joint, h2 = 0x9e3779b9 + geo.pos.length;
+  const mixIn = (v: number): void => {
+    const q = Math.round(v * 4096) | 0;
+    h1 = Math.imul(h1 ^ q, 0x01000193);
+    h2 = (Math.imul(h2, 31) + q) | 0;
+  };
+  for (const v of geo.pos) mixIn(v);
+  for (const v of geo.col) mixIn(v);
+  for (const v of geo.mat) mixIn(v);
+  const key = `${joint}:${geo.pos.length}:${h1 >>> 0}:${h2 >>> 0}`;
+  let m = PART_CACHE.get(key);
+  if (m === undefined) {
+    m = buildMesh(geo, 'part', { ao: { rays: 6, distance: 0.5, ground: null } });
+    PART_CACHE.set(key, m);
+  }
+  return m;
+}
+
 /** 一个身子：一块一块往骨头上挂 */
 class Rigged {
   private readonly parts = new Map<number, Geo>();
@@ -134,7 +159,7 @@ class Rigged {
   }
   /** 拼成一个蒙好皮的网格：每一块各自焊接、算法线、烘一点明暗，再按材质把索引排到一起 */
   build(name: string): MeshData {
-    const built = [...this.parts].map(([joint, geo]) => ({ joint, m: buildMesh(geo, name, { ao: { rays: 8, distance: 0.5, ground: null } }) }));
+    const built = [...this.parts].map(([joint, geo]) => ({ joint, m: partMesh(joint, geo) }));
     const total = built.reduce((n, b) => n + b.m.positions.length / 3, 0);
     const positions = new Float32Array(total * 3), normals = new Float32Array(total * 3), outline = new Float32Array(total * 3);
     const colors = new Float32Array(total * 4).fill(1), ao = new Float32Array(total).fill(1);
@@ -289,8 +314,8 @@ function dress(b: Rigged, o: TroopLook, bulk = 1, headTop = 1.93, flag = true): 
   }
   if (o.wear >= 2) {
     // 带伤：胸口、大腿上几道红
-    b.on('upper_chest', C(0.2, 0.06, 0.02, COL.blood, 0.08, 1.36, 0.165 * bulk).rotZ(0.5));
-    b.on('thigh_r', C(0.03, 0.14, 0.14, COL.blood, -0.19 * bulk, 0.72, 0.03));
+    b.on('upper_chest', C(0.22, 0.06, 0.02, COL.blood).rotZ(0.5).translate(0.08, 1.36, 0.165 * bulk));
+    b.on('thigh_r', C(0.03, 0.14, 0.14, COL.blood, -0.21 * bulk, 0.72, 0.03));
   }
 }
 
@@ -300,6 +325,12 @@ function lineBody(b: Rigged, o: TroopLook, guard: boolean): void {
   const rim = SIDE_FLAG[o.ally ? 0 : 1];
   const wrap = o.mummy;
   const helm = o.wear < 1;
+  // 掉了头盔 / 头巾 / 羽冠的：露出头发（不然是一片光头）
+  if (!helm && o.owner !== 'qin') {
+    const hair = o.owner === 'greece' ? COL.fur : COL.black;
+    b.on('head', C(0.42, 0.12, 0.42, hair, 0, 1.88, -0.02, 0.03));
+    b.on('head', C(0.42, 0.22, 0.1, hair, 0, 1.76, -0.19));
+  }
   if (o.owner === 'egypt') {
     // 光膀子、白裙、蓝金的头巾；近战一杆矛一面高盾
     human(b, wrap ? allOf(COL.linen) : plain(COL.skin, COL.skin, COL.skin));
@@ -334,7 +365,8 @@ function lineBody(b: Rigged, o: TroopLook, guard: boolean): void {
     b.on('hips', C(0.5, 0.26, 0.35, p.roof, 0, 0.9, 0, 0.02));
     if (o.wear < 1) for (let i = 0; i < 3; i++) b.on(i < 1 ? 'spine' : 'upper_chest', C(0.52, 0.035, 0.33, COL.stoneDark, 0, 1.13 + i * 0.11, 0));
     b.on('upper_chest', C(0.36, 0.08, 0.34, p.cloth, 0, 1.5, 0));
-    if (helm) b.on('head', C(0.13, 0.14, 0.13, COL.black, 0, 1.94, -0.04));
+    b.on('head', C(0.4, 0.07, 0.4, COL.black, 0, 1.9, -0.02));
+    if (helm) b.on('head', C(0.13, 0.14, 0.13, COL.black, 0, 1.98, -0.04));
     if (!o.ranged) b.hold('r', halberd(o, 1.45));
   } else {
     // 青铜胸甲、白裙、带冠的头盔；近战一面圆盾一杆短矛
@@ -379,7 +411,7 @@ export function troopMesh(o: TroopLook, name: string): MeshData {
         for (const s of [-1, 1]) b.on('head', CONE(0.07, 0.14, COL.spot, s * 0.13, 1.86, 0, 4));
         b.on('head', C(0.3, 0.08, 0.14, COL.white, 0, 1.6, 0.17));
       }
-      b.on('hips', C(0.05, 0.05, 0.4, COL.spot, 0, 0.95, -0.3).rotX(0.5));
+      b.on('hips', C(0.06, 0.06, 0.42, COL.spot).rotX(0.5).translate(0, 0.86, -0.3));
       b.hold('r', club(o));
       dress(b, o, 0.96);
       break;
@@ -392,6 +424,9 @@ export function troopMesh(o: TroopLook, name: string): MeshData {
       if (o.wear < 1) {
         b.on('head', C(0.45, 0.3, 0.46, COL.gold, 0, 1.78, -0.01, 0.03));
         b.on('head', C(0.08, 0.3, 0.56, PAL.greece.cloth2, 0, 2.06, -0.04));
+      } else {
+        b.on('head', C(0.42, 0.12, 0.42, COL.fur, 0, 1.88, -0.02, 0.03));
+        b.on('head', C(0.42, 0.22, 0.1, COL.fur, 0, 1.76, -0.19));
       }
       b.hold('r', spear(o, 1.6, -0.5));
       if (o.wear < 2) b.hold('l', shield('round', 0.48, COL.gold, rim, PAL.greece.cloth));
@@ -423,8 +458,9 @@ export function troopMesh(o: TroopLook, name: string): MeshData {
       b.on('head', glow(C(0.22, 0.05, 0.04, PAL.qin.glow, 0, 1.75, 0.19)));
       b.hold('r', halberd(o, 1.3, -0.36, 1.5));
       if (o.tier >= 2) b.on('upper_chest', C(0.78, 0.05, 0.5, COL.gold, 0, 1.52, 0));
-      if (o.wear >= 1) b.on('upper_chest', C(0.24, 0.07, 0.03, COL.black, -0.12, 1.36, 0.245).rotZ(-0.6));
-      if (o.wear >= 2) b.on('spine', C(0.3, 0.06, 0.03, COL.black, 0.1, 1.12, 0.21).rotZ(0.4));
+      // 掉了甲：胸口一道裂；带伤：腰上再一道
+      if (o.wear >= 1) b.on('upper_chest', C(0.3, 0.07, 0.03, COL.black).rotZ(-0.6).translate(-0.2, 1.36, 0.25));
+      if (o.wear >= 2) b.on('spine', C(0.34, 0.06, 0.03, COL.black).rotZ(0.4).translate(0.12, 1.12, 0.215));
       dress(b, { ...o, bronze: false, tier: 1, mummy: false, wear: 0 }, 1.5, 2.0);
       break;
     }

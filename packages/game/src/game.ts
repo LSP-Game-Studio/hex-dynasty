@@ -2,14 +2,14 @@
 // 建造是静的：点什么改什么，改完整盘重算一遍。点下开战先演一两秒战前连锁（规则那边早算完了，这里只是一波一波放出来），
 // 然后才是实时的战场：内核每秒走 20 步，画面在两步之间插值。
 // 存档：局外（难度梯）和进行到建造阶段的那一局，每次改动之后写一遍；打到一半关掉 = 回到那一年开战之前。
-// 地址参数：?seed=数字（固定随机）  ?fresh=1（不读存档）  ?mute=1  ?speed=倍数（QA 快进）
+// 地址参数：?seed=数字（固定随机）  ?fresh=1（不读存档）  ?mute=1  ?speed=倍数（QA 快进）  ?cam=behind（整场仗都从自己军队的身后看，不转镜头；对照用）
 // 调试：window.__game（state / act / find / hexScreen / cheat……）。
 import type { Renderer } from '@dream/engine';
 import type { Vec3 } from '@dream/format';
 import { cell, createCanvasMeasure, createUi } from '@dream/ui';
 import type { Rgba, SpriteInfo, Ui, UiProbe } from '@dream/ui';
 import {
-  BATTLE_DT, CARD, DIFFICULTY, EMPIRE, TIER_NAME, TRAITS, TUNE, beginBattle, bestRotFor, bestSpot, boardAfterDrop, boardAfterPlace, buildable, canDemolish, canPlace, castMiracle, cloneBoard, createBattle, createMeta, createRng, createRun, demolish, demolishRefund, drop, dropKind,
+  BATTLE_DT, CARD, DIFFICULTY, EMPIRE, TIER_NAME, TRAITS, TUNE, squadPower, beginBattle, bestRotFor, bestSpot, boardAfterDrop, boardAfterPlace, buildable, canDemolish, canPlace, castMiracle, cloneBoard, createBattle, createMeta, createRng, createRun, demolish, demolishRefund, drop, dropKind,
   endBattle, evalPlayer,
   evalRival, expand, growRival, hpShare, isOpening, mergeRefund, parseMeta, redrawCost, upgradeCost, place, playerRank, playerTier, preset, previewDrop, previewPlace, recordRun, redraw, rivalRank, rivalTier, rotChoices, rotate, sell, serializeMeta, setTarget, stackOnlyHalf, stepBattle, takeLoot,
   recipeProgressed, recipeStates, recipesShown, spoilLevel, spoilPlan, traitCount, upgrade,
@@ -17,6 +17,7 @@ import {
 import type { Battle, Board, CardType, Cascade, Empire, Eval, Meta, Pulse, RecipeState, Report, Rival, Run, SpoilPlan, Trait } from '@hex/kernel';
 import type { Sound } from './audio';
 import { buildHud } from './hud';
+import type { Banner } from './banners';
 import type { Chip, HudCells, HudHost, Preview, RecipeNote, Screen, SpoilInfo } from './hud';
 import { PULSE_COL, World } from './scene';
 import { C, PAL } from './theme';
@@ -51,17 +52,19 @@ export interface GameOptions {
 
 const SAVE_KEY = 'hex-dynasty.meta.v2';
 /**
- * 出营列阵分三拍（1× 速度下的秒数；跟着倍速走）：
- *   出营  机位留在自己岛上，各座兵营一座一座往外出兵；
- *   进场  镜头摇到战场，两边的兵跑到各自的阵位；
- *   列阵  两军站定对峙半秒多，吹号——然后才开打。
+ * 出营列阵："先列阵、后转镜头"。连锁演完之后、开打之前的三拍，加上开打那一下的第四拍（秒，1 倍速；跟着倍速走）：
+ *   出营  机位在自己军队的身后上方、顺着进攻的方向看（打中间的对手不用转，打两侧的转 38°）；各座兵营排成纵队沿自己那条道走出来，头顶一面旗；
+ *   推进  镜头只平移，跟着走到阵位；
+ *   列阵  两军站定对峙，镜头拉远，远处是对手的阵和它的旗；吹号；
+ *   接战  开打，镜头这时候才绕到侧面（整个过程只转这一次）；旗多留几秒再缩成小旗。
+ * 阵容和上一仗一样的时候整段放快；空格直接跳到开打。
  */
-const MUSTER_OUT = 0.9, MUSTER_MARCH = 1.15, MUSTER_HOLD = 0.6;
+const MUSTER_OUT = 1.25, MUSTER_MARCH = 1.05, MUSTER_HOLD = 0.7;
 const MUSTER_SECONDS = MUSTER_OUT + MUSTER_MARCH + MUSTER_HOLD;
-/** 出营那一拍结束时，兵跑完了全程的这么多（刚出岛） */
-const MUSTER_OUT_SHARE = 0.34;
-/** 列阵对峙时战场机位拉远多少倍：两条阵线都收在画面中间 */
-const MUSTER_WIDE = 1.5;
+/** 阵容和上一仗一样：出营列阵用这么多时间（倍数） */
+const MUSTER_SAME = 0.55;
+/** 开打之后大旗再留几秒（战场时间），然后缩成小旗 */
+const BANNER_LINGER = 2.4;
 
 export interface GameApi {
   state(): Record<string, unknown>;
@@ -77,7 +80,7 @@ export interface GameApi {
   /** 手里第 card 张牌能不能放到 hex */
   canPlace(card: number, hex: number): boolean;
   /** 画面的读数：最近 120 帧的帧时间、绘制次数、实例数 */
-  perf(): { frameMs: number; worstMs: number; cpuMs: number; gpuMs: number | null; drawCalls: number; instances: number; triangles: number; units: number };
+  perf(): { frameMs: number; worstMs: number; cpuMs: number; gpuMs: number | null; drawCalls: number; instances: number; triangles: number; units: number; troops: World['troopStats'] };
   cheat: {
     gold(n: number): void;
     oracle(n: number): void;
@@ -135,12 +138,14 @@ export class Game implements HudHost {
   scouting = false;
   preview: Preview | null = null;
   chips: Chip[] = [];
+  /** 出营列阵和开打头几秒：每一队兵头顶的旗 */
+  banners: Banner[] = [];
   /** 配方册：每套配方在自己岛上走到哪了；开没开着那一页 */
   recipes: RecipeState[] = [];
   book = false;
   /** 三个对手今年各掉哪张牌、放到自己岛上会怎样 */
   spoils: (SpoilInfo | null)[] = [];
-  /** 出营列阵演到第几拍（0 = 没在演；1 出营、2 进场、3 列阵） */
+  /** 出营列阵演到第几拍（0 = 没在演；1 出营、2 推进、3 列阵） */
   musterBeat = 0;
   ritual: { total: number; shown: number; waves: number } | null = null;
   toast: { text: string; color: Rgba } | null = null;
@@ -174,6 +179,10 @@ export class Game implements HudHost {
   private acc = 0;
   /** 出营列阵走了多少秒（-1 = 没在列阵）：连锁演完之后、开打之前，兵从各自的兵营跑到阵位 */
   private muster = -1;
+  /** 这一仗的出营列阵放多快（阵容和上一仗一样就放快）；上一仗的阵容 */
+  private musterPace = 1;
+  private lastArmy = '';
+  private bannerSig = '';
   private endAt = -1;
   private readyCue = false;
   private readonly frameMs: number[] = [];
@@ -200,6 +209,7 @@ export class Game implements HudHost {
     this.meta = meta;
     this.icons = new Set(Object.keys(o.icons?.sprites ?? {}));
     this.paramSpeed = Math.max(0.1, Number(o.params.get('speed') ?? 1) || 1);
+    world.behind = o.params.get('cam') === 'behind';
     const sp = o.params.get('seed');
     this.seedParam = sp !== null ? Number(sp) >>> 0 : null;
     this.titleDiff = Math.min(meta.unlocked, 0);
@@ -275,6 +285,7 @@ export class Game implements HudHost {
       this.updateChips();
       this.updateLinks();
     }
+    this.updateBanners();
     if (this.dirty) {
       this.dirty = false;
       this.ui.render(buildHud(this));
@@ -363,8 +374,7 @@ export class Game implements HudHost {
   private musterRun(): number {
     const m = this.muster;
     if (m < 0) return 1;
-    if (m < MUSTER_OUT) return MUSTER_OUT_SHARE * (m / MUSTER_OUT);
-    return Math.min(1, MUSTER_OUT_SHARE + (1 - MUSTER_OUT_SHARE) * ((m - MUSTER_OUT) / MUSTER_MARCH));
+    return Math.min(1, m / (MUSTER_OUT + MUSTER_MARCH));
   }
 
   /** 指着的格子、试放的结果、圈的颜色 */
@@ -476,6 +486,46 @@ export class Game implements HudHost {
       this.dirty = true;
     }
     this.world.setPillars(this.screen === 'build' ? chips.filter((c) => c.stack).map((c) => c.hex) : []);
+  }
+
+  /**
+   * 每帧：每一队兵头顶的旗（哪座建筑出的、多少人、几级；战力最高的那一队金旗）。
+   * 出营列阵时两边都挂大旗；开打之后大旗再留几秒，然后己方的缩成小旗（只剩图和还活着几个），对手的撤掉。
+   */
+  private updateBanners(): void {
+    const run = this.run, b = this.battle;
+    const list: Banner[] = [];
+    const lingering = this.screen === 'battle' && b !== null && b.t < BANNER_LINGER;
+    if (run !== null && b !== null && !b.over && ((this.screen === 'ritual' && this.muster >= 0) || this.screen === 'battle')) {
+      if (this.screen === 'battle') this.r.camera.update(this.cssW / Math.max(1, this.cssH));
+      const u = this.uiScale;
+      const small = this.screen === 'battle' && !lingering;
+      const best = [0, 1].map((side) => {
+        let at = -1, top = 0;
+        b.sides[side as 0 | 1].squads.forEach((q, i) => {
+          const p = squadPower(q);
+          if (p > top) { top = p; at = i; }
+        });
+        return at;
+      });
+      for (const a of this.world.squadAnchors(b, this.cssW, this.cssH)) {
+        if (small && a.side === 1) continue;
+        if (a.x < -40 || a.x > this.cssW + 40 || a.y < 30 || a.y > this.cssH + 20) continue;
+        const st = b.sides[a.side];
+        const q = st.squads[a.squad];
+        if (q === undefined) continue;
+        const board = a.side === 0 ? run.board : run.rivals[run.target]?.board;
+        const hex = board?.hexes[q.from];
+        if (hex == null || hex.card === null) continue;
+        list.push({ side: a.side, squad: a.squad, card: hex.card, count: small ? Math.round(a.n * (st.merge[a.squad] ?? 1)) : Math.round(q.count), level: hex.level, gold: best[a.side] === a.squad, x: a.x / u, y: a.y / u, small });
+      }
+    }
+    const sig = list.map((x) => `${x.side}.${x.squad}:${Math.round(x.x / 2)},${Math.round(x.y / 2)},${x.count}${x.small ? 's' : ''}${x.gold ? 'g' : ''}`).join('|');
+    if (sig !== this.bannerSig) {
+      this.bannerSig = sig;
+      this.banners = list;
+      this.dirty = true;
+    }
   }
 
   /** 每帧：连锁的走向。平常淡淡地画着现在这座岛的；试放时亮亮地画着放下去之后的 */
@@ -590,6 +640,10 @@ export class Game implements HudHost {
     }
     this.battle = b;
     this.ev = ev;
+    // 阵容和上一仗一样（哪座兵营出什么兵、出几个都没变）：出营列阵放快
+    const army = ev.squads.map((q) => `${q.from}:${q.kind}:${q.count}`).join('|');
+    this.musterPace = army === this.lastArmy ? 1 / MUSTER_SAME : 1;
+    this.lastArmy = army;
     this.screen = 'ritual';
     this.scouting = false;
     this.selectedHex = -1;
@@ -648,14 +702,14 @@ export class Game implements HudHost {
       if (lit > 0) this.sound.note(w);
       this.dirty = true;
     }
-    // 连锁演完了、兵的网格也搭好了：出营列阵，三拍
-    const rate = this.paramSpeed * this.speed;
+    // 连锁演完了、兵的网格也搭好了：出营列阵
+    const rate = this.paramSpeed * this.speed * this.musterPace;
     if (this.muster < 0 && rite.t >= rite.duration && (this.world.warming === 0 || rite.t >= rite.duration + 1.5)) {
-      // 第一拍 出营：机位留在自己岛上，各座兵营往外出兵
+      // 第一拍 出营：机位到自己军队的身后，各座兵营排成纵队往外走
       this.muster = 0;
       this.musterBeat = 1;
       this.world.camRate = Math.max(1, rate);
-      this.world.setView('muster', run.target);
+      this.world.setView('muster', run.target, false, 1);
       this.sound.cue('muster');
       this.say('出营', C.brass, 1.2);
       this.dirty = true;
@@ -663,21 +717,22 @@ export class Game implements HudHost {
       this.muster += real * rate;
       this.world.camRate = Math.max(1, rate);
       if (this.musterBeat === 1 && this.muster >= MUSTER_OUT) {
-        // 第二拍 进场：镜头摇到战场（拉远，两条阵线都收进来），两边的兵跑到阵位
+        // 第二拍 推进：镜头只平移，跟着走到阵位
         this.musterBeat = 2;
-        this.world.setView('battle', run.target, false, MUSTER_WIDE);
+        this.world.setView('muster', run.target, false, 2);
         this.sound.ambience(1);
         this.say(`迎战${EMPIRE[run.rivals[run.target]!.empire].short}`, C.brass, 1.6);
         this.dirty = true;
       } else if (this.musterBeat === 2 && this.muster >= MUSTER_OUT + MUSTER_MARCH) {
-        // 第三拍 列阵：两军站定对峙，吹号
+        // 第三拍 列阵：两军站定对峙，镜头拉远把对手的阵也收进来，吹号
         this.musterBeat = 3;
+        this.world.setView('muster', run.target, false, 3);
         this.sound.cue('horn');
         this.world.standoff(b);
         this.say('两军列阵', C.brass, 0.9);
         this.dirty = true;
       } else if (this.muster >= MUSTER_SECONDS) {
-        // 开打：镜头推进去
+        // 第四拍 接战：开打，镜头这时候才绕到侧面
         this.muster = -1;
         this.musterBeat = 0;
         this.world.camRate = 1;
@@ -1172,6 +1227,9 @@ export class Game implements HudHost {
       if (code === 'KeyR') return void (this.selectedHex >= 0 ? this.act('rotate', this.selectedHex) : this.act('spin'));
       if (code === 'KeyU' && this.selectedHex >= 0) return void this.act('upgrade', this.selectedHex);
       if ((code === 'Delete' || code === 'Backspace') && this.selectedHex >= 0) return void this.act('demolish', this.selectedHex);
+    } else if (this.screen === 'ritual') {
+      // 出营列阵：空格直接跳到开打
+      if (code === 'Space' && this.muster >= 0) this.muster = MUSTER_SECONDS;
     } else if (this.screen === 'battle') {
       if (code === 'Space') this.act('miracle');
       else if (code === 'KeyF') this.act('speed');
@@ -1193,7 +1251,7 @@ export class Game implements HudHost {
         const run = this.run, b = this.battle, ev = this.ev;
         return {
           screen: this.screen, help: this.help, scouting: this.scouting, selectedCard: this.selectedCard, selectedHex: this.selectedHex, hoverHex: this.hoverHex, dragging: this.dragging,
-          mustering: this.mustering, musterBeat: this.musterBeat, book: this.book, recipes: this.recipes, spoils: this.spoils, spoilHover: this.spoilHover, preview: this.preview, placeRot: this.placeRot, demolishArmed: this.demolishArmed, chips: this.chips, ritual: this.ritual, toast: this.toast?.text ?? null, speed: this.speed,
+          mustering: this.mustering, musterBeat: this.musterBeat, musterPace: this.musterPace, banners: this.banners, book: this.book, recipes: this.recipes, spoils: this.spoils, spoilHover: this.spoilHover, preview: this.preview, placeRot: this.placeRot, demolishArmed: this.demolishArmed, chips: this.chips, ritual: this.ritual, toast: this.toast?.text ?? null, speed: this.speed,
           unlocked: this.meta.unlocked, best: this.meta.best, saved: this.meta.run !== null,
           run: run === null ? null : {
             empire: run.empire, diff: run.diff, phase: run.phase, year: run.year, wins: run.wins, losses: run.losses, hearts: run.hearts, gold: run.gold, oracle: run.oracle, tier: playerTier(run), target: run.target,
@@ -1230,7 +1288,7 @@ export class Game implements HudHost {
       perf: () => {
         const f = this.frameMs.slice().sort((a, b) => a - b);
         const s = this.r.stats;
-        return { frameMs: f.length > 0 ? f[Math.floor(f.length / 2)]! : 0, worstMs: f.length > 0 ? f[f.length - 1]! : 0, cpuMs: s.cpuMs, gpuMs: s.gpuMs, drawCalls: s.drawCalls, instances: s.instances, triangles: s.triangles, units: this.world.unitCount };
+        return { frameMs: f.length > 0 ? f[Math.floor(f.length / 2)]! : 0, worstMs: f.length > 0 ? f[f.length - 1]! : 0, cpuMs: s.cpuMs, gpuMs: s.gpuMs, drawCalls: s.drawCalls, instances: s.instances, triangles: s.triangles, units: this.world.unitCount, troops: this.world.troopStats };
       },
       cheat: {
         gold: (v) => {

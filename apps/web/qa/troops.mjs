@@ -33,7 +33,7 @@ try {
     }
   }
   // 带词条、第三阶的打扮；掉甲、带伤的两档
-  for (const [name, o] of [['traits-tier3', { traits: true, tier: 3 }], ['wear-1', { wear: 1 }], ['wear-2', { wear: 2 }]]) {
+  for (const [name, o] of [['traits-tier3', { traits: true, tier: 3 }], ['wear-1', { wear: 1 }], ['wear-2', { wear: 2 }], ['mummy', { mummy: true }]]) {
     for (const page of [0, 1]) {
       await parade({ page, zoom: 2.2, row: page === 0 ? 6 : 3, ...o });
       await sleep(700);

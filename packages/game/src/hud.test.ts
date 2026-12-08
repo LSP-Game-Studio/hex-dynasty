@@ -11,7 +11,7 @@ function host(run: Run | null, screen: Screen, over: Partial<HudHost> = {}): Hud
   return {
     screen, help: false, meta: createMeta(), run, battle: null, report: null,
     ev: run !== null ? evalPlayer(run) : null, rivalEv: run !== null ? run.rivals.map((_, i) => evalRival(run, i)) : [],
-    selectedCard: 0, selectedHex: -1, hoverHex: -1, dragging: -1, demolishArmed: -1, scouting: false, preview: null, mustering: false, musterBeat: 0, chips: [], ritual: null, toast: null,
+    selectedCard: 0, selectedHex: -1, hoverHex: -1, dragging: -1, demolishArmed: -1, scouting: false, preview: null, mustering: false, musterBeat: 0, banners: [], chips: [], ritual: null, toast: null,
     recipes: run !== null ? recipeStates(run.board, run.empire, evalPlayer(run)) : [], book: false,
     spoils: run !== null ? run.rivals.map((rv) => (rv.spoil === undefined ? null : { type: rv.spoil, level: 1, hex: 1, replaces: null, dPower: 3, dActs: 1, recipes: [] })) : [],
     cells: { share: cell(0.5), miracle: cell(0), foeMiracle: cell(0) }, titleEmpire: 'egypt', titleDiff: 0, speed: 1, alive: [0, 0], battleSeconds: 0,

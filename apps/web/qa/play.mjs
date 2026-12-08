@@ -4,7 +4,7 @@
 //           → 两座同名同级的拖到一起合并 → 拖到空地搬走、拖到别的建筑上互换（不花钱，拖着就有预览）→ 同名牌叠上去（头顶冒 ⬆；二级上先攒半级 ★★◐，再一张才到三级）→ 花钱升级
 //           → 拆除（点两次才真拆、Esc 取消、王城拆不了、拆完那一格能再放牌、头顶的 ⚡ 当场跟着变）→ 换牌（越换越贵）、卖牌 → 换对手、侦察
 //           → 右上每个对手今年掉哪张牌（年初就定了）；鼠标指着一个对手，岛上演出缴获那张牌放哪、会怎样
-//   C 开战：战前连锁演一两秒 → 出营列阵三拍（出营、进场、两军列阵）→ 战场；点战场放神迹、倍速；
+//   C 开战：战前连锁演一两秒 → 出营列阵（出营、推进、两军列阵，开打时镜头才绕到侧面；每队兵头顶有旗）→ 战场；兵带骨骼、分三档破损；点战场放神迹、倍速；
 //           输一场（掉一颗心、对手不长）；大胜一场（拆一道墙，败者的四张专属牌随你挑，头一张是年初预告的那张）；险胜、惜败各一场（战报写着哪一档）
 //   D 存档：建造阶段刷新页面，接着上一局；上一版的存档（没有预告）接着玩；再旧的不认
 //   I 配方册：凑到一半挂牌子、手里补得上缺口的牌有标记、试放时预览说"成了"、放下去主角那座建筑多一截；B 翻配方册
@@ -14,8 +14,9 @@
 //   H 后期的大场面：两边各长十几年、步兵再乘四倍凑满一边 150 个，开战，量帧时间
 // 每一步对一下状态（window.__game.state()），关键画面截图到 apps/web/qa/out/。
 // 调试接口只用来摆场面（cheat.hand 给指定的牌、cheat.win / lose 定输赢、cheat.grow 快进、cheat.preset 摆阵）；操作本身走的是真实的输入。
+// 兵的造型和动作另有三个只截图、不断言的脚本：troops.mjs（阅兵）、motion.mjs（放慢了连拍）、muster.mjs（出营列阵四拍）。
 // 用法：node apps/web/qa/play.mjs [--headed] [--size 1600x900]
-import { dragHex, neighbors, sleep, start } from './lib.mjs';
+import { HEX_QR, dragHex, neighbors, sleep, start } from './lib.mjs';
 
 const argv = process.argv.slice(2);
 const sizeArg = argv.includes('--size') ? argv[argv.indexOf('--size') + 1] : '1600x900';
@@ -59,18 +60,68 @@ const centralShare = () => q.page.evaluate(() => {
   }
   return n === 0 ? 0 : inside / n;
 });
-/** 等出营列阵的三拍，各截一张；返回"两军列阵"那一拍里兵在画面中间的比例 */
+/** 两个角度差多少（折到 ±π 里） */
+const angleGap = (x, y) => Math.abs(((((x - y + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI);
+/** 不占道的兵（巨像、胡狼守卫散在阵前，豹武士分在两翼）：比左右对应的时候不算 */
+const LOOSE = ['colossus', 'sphinx', 'serpent', 'hydra', 'anubis', 'jaguar'];
+/**
+ * 等出营列阵的三拍，各截一张；返回"两军列阵"那一拍里兵在画面中间的比例。
+ * 顺带查：机位在自己军队的身后（打中间的对手不转、打两侧的转 38°），三拍之间不再转；每一队兵头顶有旗，
+ * 旗上的人数是规则里的真人数，战力最高的一队是金旗；岛上靠左的兵营，旗也在左；列阵那一拍对手的旗也在。
+ */
 const musterBeats = async (tag) => {
-  let share = 0;
+  let share = 0, yaw1 = 0;
   for (const beat of [1, 2, 3]) {
     await q.waitFor((k) => window.__game.state().musterBeat === k, 20000, beat);
-    await sleep(beat === 3 ? 260 : 420);
+    await sleep(beat === 3 ? 300 : 520);
     const m = await st();
-    q.check(`${tag}出营列阵第 ${beat} 拍：${['出营（机位留在自己岛上）', '进场（镜头摇到战场）', '两军列阵（站定对峙）'][beat - 1]}，还没开打`, m.screen === 'ritual' && m.musterBeat === beat && m.battle.t === 0 && (await q.page.evaluate(() => window.__game.perf().units)) > 0, `beat ${m.musterBeat}`);
-    if (beat === 3) share = await centralShare();
+    const pf = await q.page.evaluate(() => window.__game.perf());
+    q.check(`${tag}出营列阵第 ${beat} 拍：${['出营（各座兵营排成纵队走出来）', '推进（镜头只平移，跟到阵位）', '两军列阵（站定对峙）'][beat - 1]}，还没开打`, m.screen === 'ritual' && m.musterBeat === beat && m.battle.t === 0 && pf.units > 0, `beat ${m.musterBeat}，画面上 ${pf.units} 个兵，t=${m.battle.t}`);
+    const mine = m.banners.filter((x) => x.side === 0), theirs = m.banners.filter((x) => x.side === 1);
+    if (beat === 1) {
+      const want = ([38, 0, -38][m.run.target] * Math.PI) / 180;
+      yaw1 = pf.troops.yaw;
+      q.check(`${tag}出营：机位在自己军队的身后，顺着进攻的方向看（打中间的对手不转，打两侧的转 38°）`, angleGap(pf.troops.yaw, want) < 0.12, `朝向 ${((pf.troops.yaw * 180) / Math.PI).toFixed(0)}°，该是 ${((want * 180) / Math.PI).toFixed(0)}°`);
+      q.check(`${tag}出营：走出来的兵头顶有旗`, mine.length > 0 && mine.every((x) => !x.small), `${mine.length} 面`);
+    } else {
+      q.check(`${tag}第 ${beat} 拍镜头没有再转`, angleGap(pf.troops.yaw, yaw1) < 0.06, `${((pf.troops.yaw * 180) / Math.PI).toFixed(1)}° 对 ${((yaw1 * 180) / Math.PI).toFixed(1)}°`);
+    }
+    if (beat === 2) {
+      // 这一仗真上场的各队（大场面那一项把步兵乘了几倍，和建造时的账不一样）
+      const squads = await q.page.evaluate(() => window.__game.battle().sides[0].squads.map((x) => ({ kind: x.kind, count: x.count, from: x.from })));
+      q.check(`${tag}旗上的人数是规则里的真人数，战力最高的一队是金旗`, mine.length > 0 && mine.every((x) => squads[x.squad] !== undefined && x.count === Math.round(squads[x.squad].count)) && mine.filter((x) => x.gold).length === 1, mine.map((x) => `${x.card}×${x.count}${x.gold ? '金' : ''}`).join(' '));
+      // 岛上靠左的兵营，兵（和旗）也在画面的左路：两两比左右
+      const lane = mine.filter((x) => !LOOSE.includes(squads[x.squad].kind)).map((x) => ({ bx: x.x, hx: 1.5 * HEX_QR[squads[x.squad].from][0] }));
+      let same = 0, pairs = 0;
+      for (let i = 0; i < lane.length; i++) for (let j = i + 1; j < lane.length; j++) {
+        if (Math.abs(lane[i].hx - lane[j].hx) < 0.01) continue;
+        pairs++;
+        if (Math.sign(lane[i].bx - lane[j].bx) === Math.sign(lane[i].hx - lane[j].hx)) same++;
+      }
+      const ok = pairs === 0 ? 1 : same / pairs;
+      q.check(`${tag}岛上靠左的兵营，兵也走在画面的左路${m.run.target === 1 ? '' : '（打两侧的对手时镜头斜了 38°，只要大体对得上）'}`, ok >= (m.run.target === 1 ? 0.99 : 0.7), `${pairs} 对里 ${same} 对左右一致`);
+    }
+    if (beat === 3) {
+      share = await centralShare();
+      q.check(`${tag}列阵：远处对手的阵头顶也有旗（红边，战力最高的一队金旗）`, theirs.length > 0 && theirs.filter((x) => x.gold).length === 1 && mine.length > 0, `己方 ${mine.length} 面，对手 ${theirs.length} 面`);
+    }
     await shot(`${tag}muster-${beat}`);
   }
   return share;
+};
+/** 第四拍 接战：开打那一刻旗还是大的；几秒之后己方的缩成小旗、对手的撤掉，镜头已经绕到侧面 */
+const engageStart = async (tag) => {
+  const m = await st();
+  q.check(`${tag}接战：开打那一刻两边的旗都还是大的`, m.screen === 'battle' && m.banners.some((x) => x.side === 0 && !x.small) && m.banners.some((x) => x.side === 1 && !x.small), `${m.banners.length} 面`);
+};
+const engageLater = async (tag) => {
+  await q.waitFor(() => (window.__game.battle()?.t ?? 0) > 2.7, 20000);
+  await sleep(120);
+  const m = await st();
+  const pf = await q.page.evaluate(() => window.__game.perf());
+  const side = [2.134, 1.471, 0.808][m.run.target];
+  q.check(`${tag}开打几秒之后：己方的旗缩成小旗（只剩图和还活着几个），对手的撤了`, m.banners.length > 0 && m.banners.every((x) => x.small && x.side === 0), m.banners.map((x) => `${x.side}:${x.count}${x.small ? '小' : '大'}`).join(' '));
+  q.check(`${tag}镜头绕到了侧面（整个过程只转这一次）`, angleGap(pf.troops.yaw, side) < 0.15, `朝向 ${((pf.troops.yaw * 180) / Math.PI).toFixed(0)}°`);
 };
 
 try {
@@ -367,9 +418,24 @@ try {
   q.check('两军列阵那一拍：兵都在画面中间那一块里（不是从画面边上走进来）', share1 >= 0.8, `${Math.round(share1 * 100)}%`);
   await q.waitFor(() => window.__game.state().screen === 'battle', 20000);
   const ritualMs = Date.now() - t0;
-  q.check('连锁加出营列阵四五秒就开打', ritualMs > 3800 && ritualMs < 7500, `${ritualMs} ms`);
+  q.check('连锁加出营列阵四五秒就开打', ritualMs > 3800 && ritualMs < 7800, `${ritualMs} ms`);
+  await engageStart('09-');
   s = await st();
   q.check('战场上两边都有兵', s.battle.alive[0] > 0 && s.battle.alive[1] > 0, JSON.stringify(s.battle.alive));
+  // 兵：人形的都带骨骼；动作表切了多少档姿势和人数没有关系
+  let tp = (await q.page.evaluate(() => window.__game.perf())).troops;
+  q.check('人形的兵都是带骨骼的实例', tp.skinned > 0 && tp.skinned <= s.battle.units, `带骨骼 ${tp.skinned} 个 / 一共 ${s.battle.units} 个；姿势 ${tp.poses} 档`);
+  // 分段破损：血掉到三分之二以下换成掉了甲的，三分之一以下换成带伤的；回满了换回来
+  const setHp = (f) => q.page.evaluate((k) => { for (const u of window.__game.battle().units) if (u.alive && u.side === 0) u.hp = u.maxHp * k; }, f);
+  const wearNow = async () => { await sleep(120); return (await q.page.evaluate(() => window.__game.perf())).troops.wear; };
+  await setHp(0.5);
+  const w1 = await wearNow();
+  await setHp(0.2);
+  const w2 = await wearNow();
+  await shot('09-wear');
+  await setHp(1);
+  const w0 = await wearNow();
+  q.check('分段破损：半血换成掉了甲的那一档，两成血换成带伤的，回满换回来', w1[1] > 0 && w2[2] > 0 && w2[2] >= w1[1] * 0.5 && w0[0] >= w2[2], `半血 ${JSON.stringify(w1)}，两成血 ${JSON.stringify(w2)}，回满 ${JSON.stringify(w0)}`);
   await sleep(1800);
   await shot('10-battle');
   await q.cheat('miracleReady');
@@ -382,6 +448,8 @@ try {
   q.check('倍速切到 2×', (await st()).speed === 2);
   await q.click('btn-speed', 100);
   const rivalsBefore = JSON.stringify((await st()).run.rivals.map((r) => r.power));
+  await engageLater('11-');
+  await shot('11b-small-flags');
   await finish('lose');
   s = await st();
   q.check('输了：战报写着败（对手几乎没掉血），掉一颗心', s.report.won === false && s.report.grade === 'loss' && s.run.hearts === 2 && (await probe('report-standing')) !== null && (await probe('report-left')) !== null);
@@ -391,7 +459,13 @@ try {
   q.check('输的那一年对手不长、也没有互相打；照常发牌，回到建造；每个对手重新预告', s.screen === 'build' && JSON.stringify(s.run.rivals.map((r) => r.power)) === rivalsBefore && s.run.year === 2 && s.run.hand.length >= 3 && s.run.news === null && s.spoils.every((x) => x !== null));
   // 大胜：己方几乎没掉血。拆一道墙（不多拆），败者的四张专属牌随你挑，头一张是年初预告的那张
   const walls = s.run.rivals[s.run.target].walls, told = s.run.rivals[s.run.target].spoil, loserEmpire = s.run.rivals[s.run.target].empire;
-  await toBattle();
+  // 岛没动过，阵容和上一仗一样：出营列阵放快；出营的时候按空格直接跳到开打
+  await q.key('Space', 200);
+  await q.waitFor(() => window.__game.state().musterBeat === 1, 20000);
+  q.check('阵容和上一仗一样：出营列阵放快', (await st()).musterPace > 1.5, `×${(await st()).musterPace.toFixed(2)}`);
+  await sleep(150);
+  await q.key('Space', 250);
+  q.check('出营列阵时按空格：直接跳到开打', (await st()).screen === 'battle', (await st()).screen);
   await finishWith(0, 1);
   s = await st();
   q.check('大胜：战报写着大胜，对手只少一道墙', s.report.won === true && s.report.grade === 'crush' && s.report.standing[1] === 0 && s.run.rivals[s.report.rival].walls === walls - 1 && (await probe('report-grade')) !== null, JSON.stringify(s.report));
@@ -588,6 +662,16 @@ try {
   // ───── H 后期的大场面 ─────
   await q.click('emp-greece', 200);
   await q.startRun(800);
+  // 阅兵：二十种兵（四国的步兵、弓手、近卫，八种专属的）各摆一排，两边各一份，都搭得出来
+  const p0 = await q.cheat('parade', { page: 0 });
+  await sleep(700);
+  await shot('16b-parade-0');
+  const p1 = await q.cheat('parade', { page: 1 });
+  await sleep(700);
+  await shot('16c-parade-1');
+  await q.cheat('parade', { off: true });
+  await sleep(300);
+  q.check('阅兵：二十种兵、六个姿势、敌我各一份都搭得出来', p0 === 144 && p1 === 96 && (await st()).screen === 'build', `${p0} + ${p1} 个`);
   await q.cheat('grow', 13);
   await sleep(600);
   await shot('17-late-build');
@@ -598,7 +682,8 @@ try {
   await q.waitFor(() => window.__game.state().screen === 'battle', 20000);
   await sleep(3200);
   const perf = await q.page.evaluate(() => window.__game.perf());
-  q.check('后期开战：兵多、帧时间稳', perf.units >= 240 && perf.frameMs < 17 && perf.worstMs < 34, `兵 ${perf.units}，帧 ${perf.frameMs.toFixed(1)} ms（最慢 ${perf.worstMs.toFixed(1)}），绘制 ${perf.drawCalls} 次，实例 ${perf.instances}，三角 ${perf.triangles}`);
+  q.check('后期开战：兵多、帧时间稳', perf.units >= 240 && perf.frameMs < 17 && perf.worstMs < 34, `兵 ${perf.units}（带骨骼 ${perf.troops.skinned}），帧 ${perf.frameMs.toFixed(1)} ms（最慢 ${perf.worstMs.toFixed(1)}；脚本 ${perf.cpuMs.toFixed(2)} ms，显卡 ${perf.gpuMs === null ? '—' : perf.gpuMs.toFixed(2)} ms），绘制 ${perf.drawCalls} 次，实例 ${perf.instances}，三角 ${perf.triangles}`);
+  q.check('动作表的大小不跟人数走：两百多个带骨骼的兵，姿势还是那几百档', perf.troops.skinned >= 200 && perf.troops.poses <= 900, `带骨骼 ${perf.troops.skinned} 个，姿势 ${perf.troops.poses} 档`);
   await shot('18-late-battle');
   await sleep(4000);
   await shot('19-late-battle-2');

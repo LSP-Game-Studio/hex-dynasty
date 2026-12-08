@@ -14,6 +14,8 @@ import {
   CARD, DIFFICULTY, EMPIRE, EMPIRES, MAX_LEVEL, RECIPES, ROLE_NAME, TERRAIN, TIER_NAME, TRAIT, TRAITS, TUNE, WINS_NEEDED, arcOf, canDemolish, demolishRefund, expandCost, fitsPart, isOpening, playerTier, rankOf, recipesHelped, redrawCost, redrawPrice, rivalTier, tierMul, traitCount, upgradeCost,
 } from '@hex/kernel';
 import type { Battle, CardType, Empire, Eval, Grade, Meta, RecipePart, RecipeState, Report, Run, Trait, UnitKind } from '@hex/kernel';
+import { bannerNodes } from './banners';
+import type { Banner } from './banners';
 import { C, CARD_ICON, EMP_ICON, EMP_UI, ROLE_UI, TERRAIN_UI, TRAIT_GLYPH, TRAIT_UI, font, num } from './theme';
 
 export type Screen = 'title' | 'build' | 'ritual' | 'battle' | 'report' | 'loot' | 'end';
@@ -113,8 +115,10 @@ export interface HudHost {
   preview: Preview | null;
   /** 连锁演完了，兵正从兵营里出来往阵位上跑 */
   mustering: boolean;
-  /** 出营列阵演到第几拍：1 出营、2 进场、3 列阵（0 = 没在演） */
+  /** 出营列阵演到第几拍：1 出营、2 推进、3 列阵（0 = 没在演） */
   musterBeat: number;
+  /** 出营列阵和开打头几秒：每一队兵头顶的旗 */
+  banners: Banner[];
   chips: Chip[];
   /** 每套配方在自己岛上走到哪了；配方册开没开着 */
   recipes: RecipeState[];
@@ -504,9 +508,17 @@ function ritualHud(h: HudHost): UiNode[] {
   const r = h.ritual;
   const kids: UiNode[] = [];
   for (const c of h.chips) if (c.acts > 0) kids.push(chipRow(c));
+  kids.push(...bannerNodes(h.banners, (n) => h.hasIcon(n)));
+  // 出营列阵的时候只留一小块写着这是第几拍（连锁点亮了几次那个大数收起来，别挡着远处对手的阵）
+  if (h.mustering) {
+    kids.push(col({ key: 'ritual', layout: { inset: { left: 0, right: 0, top: 18 }, align: 'center' } }, [
+      panel({ id: 'ritual', layout: { padding: [6, 20], gap: 0, align: 'center' } }, [T(h.musterBeat === 1 ? '出营' : h.musterBeat === 2 ? '推进' : '两军列阵', 15, C.brass, 700, { id: 'ritual-title', wrap: false })]),
+    ]));
+    return kids;
+  }
   kids.push(col({ key: 'ritual', layout: { inset: { left: 0, right: 0, top: 26 }, align: 'center' } }, [
     panel({ id: 'ritual', layout: { padding: [10, 26], gap: 2, align: 'center' } }, [
-      T(h.musterBeat === 1 ? '出营' : h.musterBeat === 2 ? '进场' : h.musterBeat === 3 ? '两军列阵' : '战前连锁', 14, h.mustering ? C.brass : C.inkSoft, 700, { id: 'ritual-title' }),
+      T(h.musterBeat === 1 ? '出营' : h.musterBeat === 2 ? '推进' : h.musterBeat === 3 ? '两军列阵' : '战前连锁', 14, h.mustering ? C.brass : C.inkSoft, 700, { id: 'ritual-title' }),
       T(r === null || r.total === 0 ? '岛上还没有连锁' : `⚡ × ${r.shown}`, 34, r !== null && r.total > 0 ? C.brass : C.inkSoft, 800, { id: 'ritual-count', wrap: false }),
     ]),
   ]));
@@ -515,6 +527,7 @@ function ritualHud(h: HudHost): UiNode[] {
 
 function battleHud(h: HudHost, run: Run, b: Battle): UiNode[] {
   const rv = run.rivals[run.target]!;
+  const flags = h.screen === 'battle' ? bannerNodes(h.banners, (n) => h.hasIcon(n)) : [];
   const st = b.sides[0];
   const ready = st.miracle >= 100;
   const def = EMPIRE[run.empire];
@@ -542,7 +555,7 @@ function battleHud(h: HudHost, run: Run, b: Battle): UiNode[] {
     ...(st.bountyCap > 0 ? [panel({ layout: { padding: [6, 12], gap: 2, align: 'center', width: 124, height: 66, justify: 'center' } }, [T('击杀进账', 11, C.inkSoft, 400, { wrap: false }), T(`+${num(st.bounty)} 金币`, 14, C.brass, 700, { id: 'battle-bounty', wrap: false })])] : []),
     button('btn-speed', `${h.speed}×`, () => h.act('speed'), { w: 70, h: 66, sub: 'F' }),
   ]);
-  return [top, bottom];
+  return [...flags, top, bottom];
 }
 
 // ───────────────────────── 盖在上面的 ─────────────────────────

@@ -948,6 +948,14 @@ export function stepBattle(b: Battle): void {
 }
 
 /** 这一边现在还剩多少血：相对它开战时的总血量（0–1；援军、复生、召出来的也算，封顶 1）。战果分级看的就是打完那一刻的这个数 */
+/** 这一边现在还站着多少人，按真的人数算：一边超过上限会并兵，一个兵顶好几个人；旗上和战报里每一路的人数用的是同一把尺 */
+export function menStanding(b: Battle, side: 0 | 1): number {
+  const st = b.sides[side];
+  let n = 0;
+  for (const u of b.units) if (u.side === side && u.alive) n += st.merge[u.squad] ?? 1;
+  return Math.round(n);
+}
+
 /** 这一边每队兵打完（或者打到现在）的样子：出了多少、还活着多少人、活着的还剩几成血、打掉多少、打出去多少伤害 */
 export function squadResults(b: Battle, side: 0 | 1): SquadResult[] {
   const st = b.sides[side];

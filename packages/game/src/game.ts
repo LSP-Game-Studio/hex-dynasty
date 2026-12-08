@@ -10,7 +10,7 @@ import { cell, createCanvasMeasure, createUi } from '@dream/ui';
 import type { Rgba, SpriteInfo, Ui, UiProbe } from '@dream/ui';
 import {
   BATTLE_DT, CARD, DIFFICULTY, EMPIRE, TIER_NAME, TRAITS, TUNE, squadPower, beginBattle, bestRotFor, bestSpot, boardAfterDrop, boardAfterPlace, buildable, canDemolish, canPlace, castMiracle, cloneBoard, createBattle, createMeta, createRng, createRun, demolish, demolishRefund, drop, dropKind,
-  endBattle, evalPlayer,
+  endBattle, evalPlayer, menStanding,
   evalRival, expand, growRival, hpShare, isOpening, mergeRefund, parseMeta, redrawCost, upgradeCost, place, playerRank, playerTier, preset, previewDrop, previewPlace, recordRun, redraw, rivalRank, rivalTier, rotChoices, rotate, sell, serializeMeta, setTarget, stackOnlyHalf, stepBattle, takeLoot,
   recipeProgressed, recipeStates, recipesShown, spoilLevel, spoilPlan, traitCount, upgrade,
 } from '@hex/kernel';
@@ -802,7 +802,7 @@ export class Game implements HudHost {
       this.dirty = true;
       if (ready) this.sound.cue('ready');
     }
-    const a0 = b.sides[0].alive, a1 = b.sides[1].alive, sec = Math.floor(b.t);
+    const a0 = menStanding(b, 0), a1 = menStanding(b, 1), sec = Math.floor(b.t);
     if (a0 !== this.alive[0] || a1 !== this.alive[1] || sec !== Math.floor(this.battleSeconds)) {
       this.alive = [a0, a1];
       this.battleSeconds = b.t;

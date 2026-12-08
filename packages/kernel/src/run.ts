@@ -7,7 +7,7 @@ import { ARCS, HEX_COUNT, buildable, cardsIn, clearHex, cloneBoard, generateBoar
 import type { Board } from './board';
 import { evaluate, powerSplit, rankOf, tierOf, troopPowerLeft } from './rules';
 import type { Eval, UnitKind } from './rules';
-import { createBattle, runBattle, sideLeft, squadResults } from './battle';
+import { createBattle, menStanding, runBattle, sideLeft, squadResults } from './battle';
 import type { Battle, SquadResult } from './battle';
 import { BALANCED, aimHex, applyPlace, bestPlacement, bestSwap, drawCard, giftRival, growRival, rivalRank, rivalTier, rotChoices } from './ai';
 import type { Rival } from './ai';
@@ -523,7 +523,7 @@ export function endBattle(run: Run, b: Battle): Report {
   run.gold += gold;
   run.oracle += oracle;
   const after = playerTier(run);
-  const base: Report = { won, grade, left, standing: [b.sides[0].alive, b.sides[1].alive], rival: run.target, conquered, gold, oracle, bounty, seconds: b.t, lowShare: b.lowShare, ascended: after > before ? after : 0 };
+  const base: Report = { won, grade, left, standing: [menStanding(b, 0), menStanding(b, 1)], rival: run.target, conquered, gold, oracle, bounty, seconds: b.t, lowShare: b.lowShare, ascended: after > before ? after : 0 };
   const rep: Report = { ...base, power, squads };
   run.last = base;
   run.news = null;

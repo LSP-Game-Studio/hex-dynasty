@@ -3,14 +3,16 @@
 // 开战（压低、横过来看——己方在左，对手在右）。
 // 这里只管画和拾取：岛是什么样、兵在哪、谁打了谁，全读内核；内核的战场 20 步/秒，画面在两步之间插值。
 import { buildEnvMap, skyEnv } from '@dream/engine';
-import type { Instance, Material, Mesh, Renderer } from '@dream/engine';
+import type { Instance, Material, Mesh, Renderer, SkinnedInstance } from '@dream/engine';
 import type { Vec3 } from '@dream/format';
 import { Geo, MAT_GLOW, box, buildMesh, cyl, lathe } from '@dream/procgen';
 import { BATTLE_DT, CARD, DIRS, GIANT_KINDS, HEX_COUNT, TUNE, hexXZ } from '@hex/kernel';
-import type { Battle, BattleEvent, Board, CardType, Empire, PulseKind, Shot, Terrain, Unit } from '@hex/kernel';
+import type { Battle, BattleEvent, Board, CardType, Empire, PulseKind, Shot, Terrain, Unit, UnitKind } from '@hex/kernel';
 import { TILE_H, buildingGeo, shotGeo, tileGeo, unitGeo, unitKey, wallGeo } from './models';
 import type { UnitLook } from './models';
 import { COL, PAL } from './theme';
+import { OUTLINE_W, SIDE_FLAG, SIDE_OUTLINE, TROOP_SCALE, Troops, isHumanoid } from './troops';
+import type { AnimName } from './troops';
 
 type M4 = Float32Array;
 /** 平移 × 绕 y × 绕 x × 绕 z × 缩放 */
@@ -33,6 +35,11 @@ const L = TUNE.fieldLen;
 const RIVAL_DEG = [-128, -90, -52];
 const RIVAL_DIST = R0 + L + 6.2;
 const UNIT_SCALE = 1.25;
+/** 分段破损的两道线（剩余血量的比例） */
+const WEAR_ARMOR = 0.67, WEAR_HURT = 0.34;
+/** 倒下之后多久从画面上撤掉 */
+const DEAD_SHOW = 1.5;
+const HALF_PI = Math.PI / 2;
 /** 六个方向在平面上的角度（atan2(z, x)） */
 const DIR_ANGLE: readonly number[] = DIRS.map(([q, r]) => Math.atan2(Math.sqrt(3) * (r + q / 2), 1.5 * q));
 /** 各种脉冲的颜色 */
@@ -73,13 +80,25 @@ export interface IslandExtras {
 }
 interface UnitView {
   inst: Instance;
+  /** 人形的兵：带骨骼的实例（就是 inst）；别的是 null */
+  skin: SkinnedInstance | null;
   key: string;
+  /** 打到第几档了（见 look） */
+  wear: number;
   x0: number;
   z0: number;
   x1: number;
   z1: number;
   tick: number;
   seed: number;
+  /** 上一帧画在世界的哪儿（算这一帧走了多远：跑的步子跟着走过的路，脚不打滑） */
+  px: number;
+  pz: number;
+  /** 跑到一个循环的哪儿了（秒） */
+  stride: number;
+  /** 上一帧是不是倒着的；从倒着到站起来的那一刻（爬起来的片段从这儿放） */
+  down: boolean;
+  upT: number;
 }
 interface ShotView {
   inst: Instance;
@@ -104,6 +123,9 @@ export interface Fx {
 
 export class World {
   private readonly mats: Material[];
+  /** 兵的材质：和别的一样，只是描边（敌我各一种颜色的细边） */
+  private readonly unitMats: Material[];
+  private readonly troops: Troops;
   private readonly meshes = new Map<string, Mesh>();
   private readonly player: Island;
   private readonly rivals: Island[] = [];
@@ -130,6 +152,7 @@ export class World {
   private aspectFit = 1;
   private battleTick = -1;
   private warmQueue: UnitLook[] = [];
+  private paradeList: { inst: Instance; skin: SkinnedInstance | null; look: UnitLook; anim: AnimName; time: number; live: boolean }[] = [];
 
   private constructor(
     private readonly r: Renderer,
@@ -138,6 +161,8 @@ export class World {
   ) {
     const mk = (o: Parameters<Renderer['createMaterial']>[0]): Material => r.createMaterial({ kind: 'pbr', baseColor: [1, 1, 1, 1], outline: false, roughness: 0.78, specular: 0.04, envScale: 0.5, ...o });
     this.mats = [mk({ name: 'solid' }), mk({ name: 'card', doubleSided: true }), mk({ name: 'glow', unlit: true, emissive: [0.9, 0.9, 0.9] })];
+    this.unitMats = [mk({ name: 'unit', outline: true }), this.mats[1]!, this.mats[2]!];
+    this.troops = new Troops(r, this.unitMats);
     this.buildLand();
     this.player = this.makeIsland(0, 0, playerEmpire, true);
     const ring = lathe([[0.86, 0], [0.97, 0], [0.97, 0.03], [0.86, 0.03]], 6, { col: [1, 1, 1], mat: MAT_GLOW });
@@ -164,7 +189,7 @@ export class World {
     if (m === undefined) {
       // 建筑、兵、地块的明暗烘在顶点上（屏幕空间的遮蔽在这么远的镜头下会在大平地上出横纹，关掉了）
       const baked = key.startsWith('house|') || key.startsWith('unit|') || key.startsWith('tile|');
-      m = this.r.createMesh(buildMesh(typeof g === 'function' ? g() : g, key, { ao: baked ? { rays: 10, distance: 0.45, ground: key.startsWith('tile|') ? null : 0 } : false }), this.mats);
+      m = this.r.createMesh(buildMesh(typeof g === 'function' ? g() : g, key, { ao: baked ? { rays: 10, distance: 0.45, ground: key.startsWith('tile|') ? null : 0 } : false }), key.startsWith('unit|') ? this.unitMats : this.mats);
       this.meshes.set(key, m);
     }
     return m;
@@ -558,9 +583,31 @@ export class World {
 
   // ───────────────────────── 战场 ─────────────────────────
 
-  private look(u: Unit, b: Battle): UnitLook {
+  /** wear = 打到第几档了（0 完好、1 掉了甲、2 带伤）：人形的兵才分；倒下的沿用倒下之前的那一档 */
+  private look(u: Unit, b: Battle, wear = 0): UnitLook {
     const st = b.sides[u.side];
-    return { kind: u.kind, ranged: u.ranged && u.kind !== 'serpent', owner: st.empire, ally: u.side === 0, tier: st.tier, bronze: u.tr.bronze > 0, obsidian: u.tr.obsidian > 0, thunder: u.tr.thunder > 0, mummy: u.mummy, heads: u.kind === 'hydra' ? u.heads : 1 };
+    return { kind: u.kind, ranged: u.ranged && u.kind !== 'serpent', owner: st.empire, ally: u.side === 0, tier: st.tier, bronze: u.tr.bronze > 0, obsidian: u.tr.obsidian > 0, thunder: u.tr.thunder > 0, mummy: u.mummy, heads: u.kind === 'hydra' ? u.heads : 1, wear: isHumanoid(u.kind) && !u.mummy ? wear : 0 };
+  }
+  /** 血掉到三分之二以下掉甲，三分之一以下带伤 */
+  private static wearOf(u: Unit): number {
+    const f = u.maxHp > 0 ? u.hp / u.maxHp : 1;
+    return f < WEAR_HURT ? 2 : f < WEAR_ARMOR ? 1 : 0;
+  }
+  /** 这一帧走了多远：跑的步子跟着走过的路走（脚不打滑） */
+  private step(v: UnitView, wx: number, wz: number, s: number): void {
+    if (!Number.isNaN(v.px)) v.stride += (Math.min(1, Math.hypot(wx - v.px, wz - v.pz)) / Troops.stride(s * TROOP_SCALE)) * Troops.runSeconds();
+    v.px = wx;
+    v.pz = wz;
+  }
+  /** 上场一个兵：人形的带骨骼，别的是一整块；都描一圈敌我颜色的细边 */
+  private spawnUnit(o: UnitLook): { inst: Instance; skin: SkinnedInstance | null } {
+    if (isHumanoid(o.kind)) {
+      const skin = this.troops.spawn(o);
+      return { inst: skin, skin };
+    }
+    const col = SIDE_OUTLINE[o.ally ? 0 : 1];
+    const inst = this.r.addStatic(this.mesh(`unit|${unitKey(o)}`, () => unitGeo(o, SIDE_FLAG[o.ally ? 0 : 1])), { castShadow: true, outline: 'hull', outlineColor: [col[0], col[1], col[2]], outlineWidth: OUTLINE_W });
+    return { inst, skin: null };
   }
 
   /** 这一仗会用到的兵的网格先排上队（仪式那一两秒里每帧搭几个），免得开战那一下现搭卡一下 */
@@ -570,11 +617,12 @@ export class World {
     for (const u of b.units) {
       const o = this.look(u, b);
       const variants: UnitLook[] = [o];
-      if (u.revive > 0) variants.push({ ...o, mummy: true });
+      if (isHumanoid(u.kind)) variants.push({ ...o, wear: 1 }, { ...o, wear: 2 });
+      if (u.revive > 0) variants.push({ ...o, mummy: true, wear: 0 });
       if (u.kind === 'hydra') for (let h = 2; h <= 4; h++) variants.push({ ...o, heads: h });
       for (const v of variants) {
         const k = unitKey(v);
-        if (seen.has(k) || this.meshes.has(`unit|${k}`)) continue;
+        if (seen.has(k) || (isHumanoid(v.kind) ? this.troops.has(v) : this.meshes.has(`unit|${k}`))) continue;
         seen.add(k);
         this.warmQueue.push(v);
       }
@@ -740,25 +788,27 @@ export class World {
     for (const u of b.units) {
       let v = this.units.get(u.id);
       const waiting = !u.alive && u.reviveAt >= 0;
-      if (!u.alive && !waiting && t - u.deadT > 1.3) {
+      if (!u.alive && !waiting && t - u.deadT > DEAD_SHOW) {
         if (v !== undefined) {
           v.inst.remove();
           this.units.delete(u.id);
         }
         continue;
       }
-      const o = this.look(u, b);
+      const o = this.look(u, b, u.alive ? World.wearOf(u) : v?.wear ?? 0);
       const key = unitKey(o);
-      if (v !== undefined && v.key !== key) {
-        v.inst.remove();
-        this.units.delete(u.id);
-        v = undefined;
-      }
       if (v === undefined) {
         if (!u.alive && !waiting && b.tick - this.battleTick > 2) continue;
-        const inst = this.r.addStatic(this.mesh(`unit|${key}`, () => unitGeo(o)), { castShadow: true });
-        v = { inst, key, x0: u.x, z0: u.z, x1: u.x, z1: u.z, tick: b.tick, seed: (u.id * 0.618034) % 1 };
+        v = { ...this.spawnUnit(o), key, wear: o.wear, x0: u.x, z0: u.z, x1: u.x, z1: u.z, tick: b.tick, seed: (u.id * 0.618034) % 1, px: NaN, pz: NaN, stride: 0, down: !u.alive, upT: -9 };
         this.units.set(u.id, v);
+      } else if (v.key !== key) {
+        // 换了打扮（掉甲、带伤、裹着绷带爬起来、九头蛇多长一个头）：只换实例，走到哪、动作放到哪都接着
+        v.inst.remove();
+        const made = this.spawnUnit(o);
+        v.inst = made.inst;
+        v.skin = made.skin;
+        v.key = key;
+        v.wear = o.wear;
       }
       if (v.tick !== b.tick) {
         v.x0 = v.x1; v.z0 = v.z1;
@@ -771,6 +821,7 @@ export class World {
       let y = 0, rz = 0, rx = 0;
       let ry = -(base + u.face);
       const st = b.sides[u.side];
+      const skin = v.skin;
       if (muster < 1) {
         // 出营：从自己那座兵营出来（一座兵营一座兵营地错开，一队里再错开一点），跑到阵位；刚出门的时候从小长到大
         const p = Math.max(0, Math.min(1, (muster - 0.2 * ((u.squad * 0.37) % 1) - 0.08 * v.seed) / 0.72));
@@ -786,23 +837,26 @@ export class World {
         wz = fz0 + (tz - fz0) * e;
         if (p < 0.98) ry = -Math.atan2(tz - fz0, tx - fx0);
         s *= Math.min(1, 0.35 + p * 4);
-        y = u.kind === 'serpent' ? 0.25 * s : Math.abs(Math.sin(p * (u.kind === 'jaguar' ? 22 : 15) + v.seed * 6.28)) * 0.08 * s * (p < 0.98 ? 1 : 0);
         v.inst.flash = st.squads[u.squad]?.surge === true ? 0.3 : 0;
         v.inst.dissolve = 0;
         v.inst.setTint(1, 1, 1);
+        if (skin !== null) {
+          this.step(v, wx, wz, s);
+          if (p < 0.98) this.troops.pose(skin, o, 'run', v.stride);
+          else this.troops.pose(skin, o, 'idle', this.time + v.seed * 2.6);
+          skin.setMatrix(trs(this.m, wx, 0, wz, ry + HALF_PI, 0, 0, s * TROOP_SCALE));
+          continue;
+        }
+        y = u.kind === 'serpent' ? 0.25 * s : Math.abs(Math.sin(p * 15 + v.seed * 6.28)) * 0.08 * s * (p < 0.98 ? 1 : 0);
         v.inst.setMatrix(trs(this.m, wx, y, wz, ry, 0, p < 0.98 ? -0.08 : 0, s));
         continue;
       }
       v.inst.visible = true;
+      if (u.alive && v.down) v.upT = t;
+      v.down = !u.alive;
+      const hurt = t - u.hurtT;
+      const hit = hurt >= 0 && hurt < 0.2 ? Math.sin((hurt / 0.2) * Math.PI) : 0;
       if (u.alive) {
-        if (u.kind === 'serpent') y = (0.25 + Math.sin(t * 3 + v.seed * 6.28) * 0.12) * s;
-        else if (u.moving) {
-          y = Math.abs(Math.sin(t * (u.kind === 'jaguar' ? 14 : 9) + v.seed * 6.28)) * 0.07 * s;
-          rz = -0.08;
-        }
-        const since = t - u.atkT;
-        if (since >= 0 && since < 0.28) rz = (u.ranged ? 0.22 : -0.42) * Math.sin((since / 0.28) * Math.PI);
-        const hurt = t - u.hurtT;
         // 过载的兵身上一直带着一层光
         v.inst.flash = hurt >= 0 && hurt < 0.14 ? -0.9 * (1 - hurt / 0.14) : u.frenzy > 0 || st.moon > 0 ? 0.25 : st.squads[u.squad]?.surge === true ? 0.16 : 0;
         v.inst.dissolve = 0;
@@ -814,19 +868,76 @@ export class World {
         else if (u.shield > 0) v.inst.setTint(1.25, 1.2, 0.85);
         else v.inst.setTint(1, 1, 1);
       } else {
-        // 倒下：侧翻；等着爬起来的就躺着发金光，不然沉下去、化掉
-        const p = Math.min(1, (t - u.deadT) / 0.45);
-        rx = (v.seed < 0.5 ? 1 : -1) * p * 1.45;
+        v.inst.flash = 0;
         if (waiting) {
           v.inst.setTint(1.5, 1.25, 0.6);
           v.inst.dissolve = 0;
-        } else {
-          y = -Math.max(0, (t - u.deadT - 0.5) * 0.5) * s;
-          v.inst.dissolve = Math.max(0, Math.min(1, (t - u.deadT - 0.45) / 0.8));
         }
-        v.inst.flash = 0;
       }
-      v.inst.setMatrix(trs(this.m, wx, y, wz, ry, rx, rz, s));
+      // 离下一次出手还有几秒（站着够得着的时候才有）
+      const ttn = u.alive && !u.moving && u.target >= 0 && u.blind <= 0 && b.t > 0 ? u.cd / Math.max(0.05, u.rate) + (b.t - t) : Infinity;
+      const since = t - u.atkT;
+      if (skin !== null) {
+        const T = this.troops;
+        this.step(v, wx, wz, s);
+        if (!u.alive) {
+          // 倒下：倒地的片段放快一点；等着爬起来的就躺着发金光，不然化掉
+          const d = t - u.deadT;
+          T.pose(skin, o, 'death', d * 1.7);
+          if (!waiting) {
+            y = -Math.max(0, d - 1.0) * 0.4 * s;
+            skin.dissolve = Math.max(0, Math.min(1, (d - 0.75) / 0.7));
+          }
+        } else if (t - v.upT < 0.5) T.pose(skin, o, 'rise', (t - v.upT) * 2.6);
+        else {
+          // 出手：收招放的是刚出的那一下，蓄力放的是下一下（两种劈法轮着来）。片段比两次出手的间隔长就放快
+          const period = u.interval / Math.max(0.05, u.rate);
+          const last = (u.hits & 1) === 1 ? 'attack' : 'attack2', next = (u.hits & 1) === 0 ? 'attack' : 'attack2';
+          const a = T.timing(o, last), n = T.timing(o, next);
+          const sa = Math.max(1, a.duration / (period * 0.92)), sn = Math.max(1, n.duration / (period * 0.92));
+          if (since >= 0 && since < (a.duration - a.hit) / sa) T.pose(skin, o, last, a.hit + since * sa);
+          else if (ttn < n.hit / sn) T.pose(skin, o, next, n.hit - ttn * sn);
+          else if (u.moving) T.pose(skin, o, 'run', v.stride);
+          else T.pose(skin, o, 'idle', t + v.seed * 2.6);
+        }
+        // 挨打：往后仰一下
+        skin.setMatrix(trs(this.m, wx, y, wz, ry + HALF_PI, u.alive ? -0.2 * hit : 0, 0, s * TROOP_SCALE));
+      } else {
+        // 不是人形的三种：整块的身子靠过程动作——出手前往后一缩、出手往前一扑；挨打往后一仰、压扁一下
+        let sq = 1;
+        if (u.alive) {
+          if (u.kind === 'serpent') y = (0.25 + Math.sin(t * 3 + v.seed * 6.28) * 0.12) * s;
+          else if (u.moving) {
+            y = Math.abs(Math.sin(t * 9 + v.seed * 6.28)) * 0.07 * s;
+            rz = -0.08;
+          }
+          let lunge = 0;
+          if (since >= 0 && since < 0.32) {
+            const q = since / 0.32;
+            lunge = 0.5 * Math.sin(q * Math.PI) * (1 - 0.35 * q);
+            rz = (u.ranged ? 0.2 : -0.3) * Math.sin(q * Math.PI);
+          } else if (ttn < 0.24) {
+            lunge = -0.16 * (1 - ttn / 0.24);
+            rz = 0.1 * (1 - ttn / 0.24);
+          }
+          lunge -= 0.12 * hit;
+          sq = 1 - 0.16 * hit;
+          if (hit > 0) rz += 0.14 * hit;
+          const a = base + u.face;
+          wx += Math.cos(a) * lunge * s;
+          wz += Math.sin(a) * lunge * s;
+        } else {
+          // 倒下：侧翻；等着爬起来的就躺着，不然沉下去、化掉
+          const p = Math.min(1, (t - u.deadT) / 0.45);
+          rx = (v.seed < 0.5 ? 1 : -1) * p * 1.45;
+          if (!waiting) {
+            y = -Math.max(0, (t - u.deadT - 0.5) * 0.5) * s;
+            v.inst.dissolve = Math.max(0, Math.min(1, (t - u.deadT - 0.45) / 0.8));
+          }
+        }
+        const wide = s * (1 + (1 - sq) * 0.6);
+        v.inst.setMatrix(trs(this.m, wx, y, wz, ry, rx, rz, wide, s * sq, wide));
+      }
       // 巨像和精英头顶一条血条（带盾的再叠一条金的）：一眼看得出大家伙还剩多少
       if (u.alive && u.elite) {
         const w = GIANT_KINDS.includes(u.kind) ? 1.7 : 1.0, top = 0.9 * s + 0.45;
@@ -865,13 +976,77 @@ export class World {
     this.battleTick = b.tick;
   }
 
+  // ───────────────────────── 阅兵（调试、截图） ─────────────────────────
+
+  /** 调试：开战机位凑近看（zoom = 拉近多少倍；fx、fz = 对着战场上的哪一点） */
+  closeUp(zoom: number, fx = L / 2, fz = 0): void {
+    const [cx, cz] = this.fieldToWorld(this.rival, fx, fz);
+    this.goal.target = [cx, 0, cz];
+    this.goal.distance = this.battleDistance / Math.max(0.1, zoom);
+    this.applyCamera(1);
+  }
+
+  /**
+   * 把每一种兵各摆一排在战场上（不是打仗）：己方在左、对手在右，每排从阵后到阵前是 站、跑、蓄力、出手、换一种劈法、倒地。
+   * live = 每个都把自己的片段循环着放（看动作）；不然定在那一刻（截图）。zoom = 机位拉近多少倍，row = 机位对着第几排。
+   * page = 摆哪一批：0 四国的步兵、弓手、近卫（十二排），1 八种专属的兵（八排）。wear = 打到第几档；tier = 神格阶；traits = 带上词条的打扮。off = 撤掉。
+   */
+  parade(o: { off?: boolean; live?: boolean; page?: number; zoom?: number; row?: number; wear?: number; tier?: number; traits?: boolean } = {}): number {
+    for (const p of this.paradeList) p.inst.remove();
+    this.paradeList = [];
+    if (o.off === true) return 0;
+    const kinds: { kind: UnitKind; ranged: boolean; owner: Empire }[] = [];
+    if ((o.page ?? 0) === 0) for (const e of ['egypt', 'aztec', 'qin', 'greece'] as const) kinds.push({ kind: 'line', ranged: false, owner: e }, { kind: 'line', ranged: true, owner: e }, { kind: 'guard', ranged: false, owner: e });
+    else {
+      kinds.push({ kind: 'terracotta', ranged: false, owner: 'qin' }, { kind: 'jaguar', ranged: false, owner: 'aztec' }, { kind: 'hoplite', ranged: false, owner: 'greece' }, { kind: 'anubis', ranged: false, owner: 'egypt' }, { kind: 'colossus', ranged: false, owner: 'qin' });
+      kinds.push({ kind: 'sphinx', ranged: false, owner: 'egypt' }, { kind: 'serpent', ranged: false, owner: 'aztec' }, { kind: 'hydra', ranged: false, owner: 'greece' });
+    }
+    const cols: { anim: AnimName; at: number }[] = [{ anim: 'idle', at: 0 }, { anim: 'run', at: 0.15 }, { anim: 'attack', at: -0.1 }, { anim: 'attack', at: 0.02 }, { anim: 'attack2', at: 0.02 }, { anim: 'death', at: 0.45 }];
+    const gap = (2 * TUNE.fieldHalf - 0.8) / Math.max(1, kinds.length - 1);
+    const k = this.rival, [dx, dz] = this.dir(k), base = Math.atan2(dz, dx);
+    for (const side of [0, 1] as const) {
+      kinds.forEach((kd, row) => {
+        const look: UnitLook = { ...kd, ally: side === 0, tier: o.tier ?? 1, bronze: o.traits === true, obsidian: o.traits === true, thunder: o.traits === true, mummy: false, heads: 2, wear: isHumanoid(kd.kind) ? o.wear ?? 0 : 0 };
+        const scale = (kd.kind === 'sphinx' ? 2.3 : kd.kind === 'colossus' ? 2.4 : kd.kind === 'hydra' ? 2.2 : kd.kind === 'serpent' ? 2.0 : kd.kind === 'anubis' ? 1.5 : kd.kind === 'hoplite' ? 1.12 : kd.kind === 'jaguar' ? 0.92 : 1) * UNIT_SCALE;
+        cols.forEach((c, i) => {
+          const fx = side === 0 ? 3 + i * 1.9 : L - 3 - i * 1.9, fz = -TUNE.fieldHalf + 0.4 + row * gap;
+          const [wx, wz] = this.fieldToWorld(k, fx, fz);
+          const made = this.spawnUnit(look);
+          const ry = -(base + (side === 0 ? 0 : Math.PI));
+          let time = 0;
+          if (made.skin !== null) {
+            const tm = this.troops.timing(look, c.anim);
+            time = c.anim === 'attack' || c.anim === 'attack2' ? tm.hit + c.at : c.at * (c.anim === 'death' ? tm.duration / 0.6 : 1);
+            this.troops.pose(made.skin, look, c.anim, time);
+            made.skin.setMatrix(trs(this.m, wx, 0, wz, ry + HALF_PI, 0, 0, scale * TROOP_SCALE));
+          } else made.inst.setMatrix(trs(this.m, wx, kd.kind === 'serpent' ? 0.25 * scale : 0, wz, ry, c.anim === 'death' ? 1.2 : 0, c.anim === 'attack' && i === 3 ? -0.3 : 0, scale));
+          this.paradeList.push({ ...made, look, anim: c.anim, time, live: o.live === true });
+        });
+      });
+    }
+    this.setView('battle', k, true, 1 / (o.zoom ?? 1));
+    if (o.row !== undefined) {
+      const [cx, cz] = this.fieldToWorld(k, L / 2 - 0.5, -TUNE.fieldHalf + 0.4 + o.row * gap);
+      this.goal.target = [cx, 0, cz];
+      this.applyCamera(1);
+    }
+    return this.paradeList.length;
+  }
+
   // ───────────────────────── 帧 ─────────────────────────
 
   update(dt: number, aspect: number): void {
     this.time += dt;
-    for (let k = 0; k < 3 && this.warmQueue.length > 0; k++) {
+    for (let k = 0; k < 2 && this.warmQueue.length > 0; k++) {
       const w = this.warmQueue.shift()!;
-      this.mesh(`unit|${unitKey(w)}`, () => unitGeo(w));
+      if (isHumanoid(w.kind)) this.troops.warm(w);
+      else this.mesh(`unit|${unitKey(w)}`, () => unitGeo(w, SIDE_FLAG[w.ally ? 0 : 1]));
+    }
+    for (const p of this.paradeList) {
+      if (!p.live || p.skin === null) continue;
+      p.time += dt;
+      const tm = this.troops.timing(p.look, p.anim);
+      this.troops.pose(p.skin, p.look, p.anim, p.anim === 'idle' || p.anim === 'run' ? p.time : p.time % (tm.duration + 0.4));
     }
     this.aspectFit = Math.max(1, 16 / 9 / Math.max(0.5, aspect));
     this.applyCamera(1 - Math.exp(-dt * 5.5 * this.camRate));
@@ -936,7 +1111,10 @@ function applyLook(r: Renderer): void {
   r.env.intensity = 1;
   r.env.diffuse = 0.22;
   r.setEnvironment(buildEnvMap(64, skyEnv({ horizon: [0.75, 0.86, 0.95], zenith: [0.22, 0.45, 0.82], ground: [0.3, 0.3, 0.26], sunDir: [-0.5, 1, 0.42], sunColor: [14, 12.5, 10], sunSize: 4 })));
-  r.outline.mode = 'none';
+  // 只有兵描边（材质里开了描边的只有兵那一种）：敌我各一种颜色的细边
+  r.outline.mode = 'hull';
+  r.outline.width = 2.6;
+  r.outline.wobble = 0;
 
   const s = r.shadow;
   s.bounds = { min: [-7.5, -0.5, -7.5], max: [7.5, 4, 7.5] };

@@ -95,6 +95,12 @@ export interface GameApi {
     preset(key: string): boolean;
     /** 下一仗两边的步兵都乘这么多倍（量大场面的帧时间用） */
     horde(mul: number): void;
+    /** 阅兵：每一种兵各摆一排在战场上（看造型和动作、截图用；参数见 World.parade）。返回摆了几个 */
+    parade(o?: Parameters<World['parade']>[0]): number;
+    /** 开战机位凑近看战场上的一点（看动作、截图用） */
+    closeUp(zoom: number, fx?: number, fz?: number): void;
+    /** 改 ?speed= 的那个倍数（看动作时放慢到 0.1 倍逐帧截图） */
+    pace(mul: number): void;
   };
 }
 
@@ -153,7 +159,7 @@ export class Game implements HudHost {
   private readonly ui: Ui;
   private readonly world: World;
   private readonly icons: Set<string>;
-  private readonly paramSpeed: number;
+  private paramSpeed: number;
   private readonly seedParam: number | null;
   private readyResolve: (() => void) | null = null;
   private last = 0;
@@ -1287,6 +1293,11 @@ export class Game implements HudHost {
         },
         horde: (mul) => {
           this.horde = Math.max(1, mul);
+        },
+        parade: (o) => this.world.parade(o),
+        closeUp: (zoom, fx, fz) => this.world.closeUp(zoom, fx, fz),
+        pace: (mul) => {
+          this.paramSpeed = Math.max(0.01, mul);
         },
       },
     };

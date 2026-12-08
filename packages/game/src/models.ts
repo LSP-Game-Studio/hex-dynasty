@@ -2,7 +2,7 @@
 // 约定：建筑的底面在 y=0、占地半径约 0.62（一格的边长是 1），有朝向的建筑正面朝 +x；兵面朝 +x、脚踩 y=0、身高约 1。
 // 认建筑靠剪影（金字塔、方尖碑、阶梯祭坛、烽火台、柱廊神殿、三环高塔……）；认帝国靠颜色（沙金钴蓝 / 黑曜翡翠 / 玄黑秦红 / 白石天青）；
 // 认等级靠脚下的台基（二级一层、三级两层带金角）；认神格阶靠金饰（二阶）和头顶的光环（三阶）。
-// 哪一边靠脚下的底盘：己方白、敌方深红。
+// 兵：人形的在 troops.ts（带骨骼）；这里只有狮身战车、羽蛇、九头蛇。哪一边靠描边的颜色和身上的旗（己方白、敌方深红），脚下没有底盘。
 import type { Vec3 } from '@dream/format';
 import { Geo, MAT_GLOW, blob, box, cyl, lathe } from '@dream/procgen';
 import type { Col } from '@dream/procgen';
@@ -466,6 +466,7 @@ export function wallGeo(): Geo {
 
 // ───────────────────────── 兵 ─────────────────────────
 
+/** 一个兵长什么样。人形的兵（带骨骼）在 troops.ts 里搭；这里只搭狮身战车、羽蛇、九头蛇这三种不是人形的 */
 export interface UnitLook {
   kind: UnitKind;
   ranged: boolean;
@@ -480,168 +481,19 @@ export interface UnitLook {
   mummy: boolean;
   /** 九头蛇现在几个头 */
   heads: number;
+  /** 打到第几档了：0 完好、1 掉了甲、2 带伤（人形的兵和巨像换网格；别的不分） */
+  wear: number;
 }
 export function unitKey(o: UnitLook): string {
-  return `${o.kind}|${o.ranged ? 1 : 0}|${o.owner}|${o.ally ? 1 : 0}|${o.tier}|${o.bronze ? 1 : 0}${o.obsidian ? 1 : 0}${o.thunder ? 1 : 0}${o.mummy ? 1 : 0}|${o.heads}`;
+  return `${o.kind}|${o.ranged ? 1 : 0}|${o.owner}|${o.ally ? 1 : 0}|${o.tier}|${o.bronze ? 1 : 0}${o.obsidian ? 1 : 0}${o.thunder ? 1 : 0}${o.mummy ? 1 : 0}|${o.heads}|${o.wear}`;
 }
 
-/** 脚下的底盘：己方白、敌方深红 */
-function base(ally: boolean, r = 0.3): Geo {
-  const g = CY(r, r, 0.025, ally ? COL.ally : COL.foe, 0, 0, 0, 12);
-  g.add(CY(r * 0.72, r * 0.72, 0.028, ally ? mul(COL.ally, 0.55) as Vec3 : mul(COL.foe, 2.2) as Vec3, 0, 0, 0, 12));
-  return g;
-}
-/** 一个小人：腿、身子、头 */
-function man(g: Geo, body: Vec3, legs: Vec3, head: Vec3, w = 0.26): void {
-  g.add(B(0.09, 0.3, 0.1, legs, 0, 0.02, -0.07));
-  g.add(B(0.09, 0.3, 0.1, legs, 0, 0.02, 0.07));
-  g.add(B(0.2, 0.34, w, body, 0, 0.32, 0, 0.02));
-  g.add(BALL(0.105, head, 0.01, 0.76, 0));
-}
-/** 一杆长兵器（握在右手，斜向前）：杆 + 刃 */
-function polearm(o: UnitLook, len: number, blade: 'spear' | 'halberd' | 'club', x = 0.1, z = 0.17): Geo {
-  const steel = o.obsidian ? COL.obsidian : blade === 'club' ? COL.woodDark : COL.steel;
-  const g = B(0.028, len, 0.028, COL.woodDark, 0, 0, 0);
-  if (blade === 'spear') g.add(PYR(0.07, 0, 0.16, steel, 0, len, 0));
-  else if (blade === 'halberd') { g.add(B(0.16, 0.14, 0.02, steel, 0.07, len - 0.2, 0)); g.add(PYR(0.05, 0, 0.14, steel, 0, len, 0)); }
-  else g.add(B(0.1, 0.34, 0.035, steel, 0, len - 0.34, 0));
-  if (o.obsidian) for (let i = 0; i < 3; i++) g.add(glow(B(0.03, 0.03, 0.045, COL.purple, 0.05, len - 0.3 + i * 0.1, 0)));
-  if (o.thunder) g.add(glow(BALL(0.055, COL.azure, 0, len + (blade === 'club' ? 0 : 0.1), 0)));
-  return g.rotZ(-0.42).translate(x, 0.3, z);
-}
-function bow(o: UnitLook): Geo {
-  const g = new Geo();
-  g.add(B(0.03, 0.2, 0.03, COL.woodDark).rotZ(0.5).translate(0.25, 0.27, 0.17));
-  g.add(B(0.03, 0.2, 0.03, COL.woodDark, 0.2, 0.44, 0.17));
-  g.add(B(0.03, 0.2, 0.03, COL.woodDark).rotZ(-0.5).translate(0.16, 0.62, 0.17));
-  g.add(B(0.012, 0.52, 0.012, COL.white, 0.14, 0.28, 0.17));
-  if (o.thunder) g.add(glow(BALL(0.04, COL.azure, 0.27, 0.54, 0.17)));
-  return g;
-}
-/** 披在身上的东西：重甲的肩板、神格阶的金饰、绷带 */
-function dress(g: Geo, o: UnitLook, top = 0.66): void {
-  if (o.bronze) {
-    for (const s of [-1, 1]) g.add(B(0.16, 0.07, 0.12, COL.bronze, 0, top - 0.04, s * 0.17));
-    g.add(B(0.03, 0.22, 0.2, COL.bronze, 0.105, top - 0.28, 0));
-  }
-  if (o.tier >= 2) g.add(B(0.12, 0.03, 0.12, COL.gold, 0.01, top + 0.2, 0));
-  if (o.tier >= 3) g.add(glow(BALL(0.035, PAL[o.owner].glow, 0.01, top + 0.3, 0)));
-  if (o.mummy) {
-    // 裹着绷带爬起来的：从头到脚一身亚麻白，腰上、胸口几道金带，眼睛发金光
-    g.add(B(0.225, 0.37, 0.285, COL.linen, 0, 0.31, 0, 0.02));
-    for (const s of [-1, 1]) g.add(B(0.1, 0.3, 0.11, COL.linen, 0, 0.02, s * 0.07));
-    g.add(B(0.23, 0.035, 0.29, COL.gold, 0, 0.36, 0));
-    g.add(B(0.23, 0.035, 0.29, COL.gold, 0, 0.54, 0));
-    g.add(B(0.16, 0.16, 0.2, COL.linen, 0.01, 0.69, 0, 0.03));
-    g.add(glow(B(0.02, 0.03, 0.12, COL.gold, 0.095, 0.78, 0)));
-  }
-}
-
-/** 一个步兵 / 弓手 / 近卫：跟着它的帝国换打扮 */
-function lineGeo(g: Geo, o: UnitLook, guard: boolean): void {
-  const p = PAL[o.owner];
-  if (o.owner === 'egypt') {
-    // 光膀子、白裙、蓝金的头巾；近战一杆矛一面高盾
-    man(g, COL.skin, COL.linen, COL.skin);
-    g.add(B(0.21, 0.16, 0.27, COL.linen, 0, 0.26, 0));
-    g.add(B(0.16, 0.2, 0.2, p.cloth, -0.03, 0.72, 0));
-    g.add(B(0.05, 0.03, 0.22, COL.gold, 0.02, 0.84, 0));
-    if (!o.ranged) g.add(lathe([[0.02, 0], [0.13, 0.08], [0.13, 0.36], [0, 0.46]], 6, { col: c(guard ? COL.gold : p.cloth2) }).scale(0.25, 1, 1).translate(0.12, 0.22, -0.18));
-  } else if (o.owner === 'aztec') {
-    // 赤膊、翡翠腰布、一大把羽毛的头冠；近战一把镶黑曜石的木剑
-    man(g, COL.skin, p.cloth, COL.skin);
-    g.add(B(0.21, 0.1, 0.27, p.cloth, 0, 0.3, 0));
-    for (let i = -2; i <= 2; i++) g.add(B(0.02, 0.24, 0.05, i % 2 ? p.cloth2 : guard ? COL.gold : p.cloth, -0.05, 0.8, 0).rotX(i * 0.3));
-    if (!o.ranged) g.add(cyl({ r0: 0.13, r1: 0.13, h: 0.02, sides: 8, col: c(p.cloth2), smooth: true }).rotX(Math.PI / 2).translate(0.1, 0.44, -0.17));
-  } else if (o.owner === 'qin') {
-    // 玄甲、红领巾、头顶发髻；近战一杆戈
-    man(g, p.roof, p.roof, COL.skinPale, 0.27);
-    g.add(B(0.21, 0.05, 0.28, p.cloth, 0, 0.6, 0));
-    for (let i = 0; i < 3; i++) g.add(B(0.205, 0.02, 0.275, COL.stoneDark, 0, 0.36 + i * 0.08, 0));
-    g.add(B(0.06, 0.08, 0.06, COL.black, -0.02, 0.86, 0));
-    if (guard) g.add(B(0.02, 0.3, 0.24, p.cloth, -0.11, 0.32, 0));
-  } else {
-    // 青铜胸甲、白裙、带冠的头盔；近战一面圆盾一杆短矛
-    man(g, COL.bronze, COL.white, COL.skinPale);
-    g.add(B(0.21, 0.12, 0.27, COL.white, 0, 0.28, 0));
-    g.add(B(0.17, 0.09, 0.2, p.metal, 0, 0.8, 0));
-    g.add(B(0.2, 0.13, 0.035, guard ? p.cloth2 : p.cloth, -0.02, 0.88, 0));
-    if (!o.ranged) g.add(cyl({ r0: 0.15, r1: 0.15, h: 0.025, sides: 10, col: c(p.cloth), smooth: true }).rotX(Math.PI / 2).translate(0.1, 0.46, -0.17));
-  }
-  if (o.ranged) g.add(bow(o));
-  else g.add(polearm(o, o.owner === 'aztec' ? 0.5 : 0.66, o.owner === 'aztec' ? 'club' : o.owner === 'qin' ? 'halberd' : 'spear'));
-  if (guard) g.add(B(0.02, 0.34, 0.26, o.owner === 'qin' ? COL.gold : p.cloth2, -0.11, 0.3, 0));
-  dress(g, o);
-}
-
-/** 一个兵 */
-export function unitGeo(o: UnitLook): Geo {
-  const p = PAL[o.owner];
+/** 不是人形的三种兵（面朝 +x、贴着 y=0）。脚下没有底盘：敌我靠描边的颜色和身上的旗 */
+export function unitGeo(o: UnitLook, flag: Vec3): Geo {
   const g = new Geo();
   switch (o.kind) {
-    case 'guard':
-    case 'line':
-      g.add(base(o.ally));
-      lineGeo(g, o, o.kind === 'guard');
-      break;
-    case 'terracotta': {
-      // 兵马俑：陶灰的身子、层层的甲片、红领巾、一面长方盾一杆戟
-      g.add(base(o.ally, 0.32));
-      man(g, COL.stoneDark, COL.stoneDark, COL.stone, 0.28);
-      for (let i = 0; i < 4; i++) g.add(B(0.215, 0.025, 0.29, COL.black, 0, 0.34 + i * 0.075, 0));
-      g.add(B(0.21, 0.05, 0.29, PAL.qin.cloth, 0, 0.62, 0));
-      g.add(B(0.07, 0.07, 0.07, COL.stoneDark, -0.02, 0.86, 0));
-      g.add(B(0.03, 0.46, 0.26, PAL.qin.roof, 0.13, 0.2, -0.16));
-      g.add(B(0.035, 0.1, 0.1, PAL.qin.cloth, 0.145, 0.38, -0.16));
-      g.add(polearm(o, 0.74, 'halberd'));
-      dress(g, o);
-      break;
-    }
-    case 'jaguar': {
-      // 豹武士：一身黄底黑斑的豹皮、豹头的兜帽、往前探着身子
-      g.add(base(o.ally, 0.28));
-      const body = new Geo();
-      man(body, COL.spot, COL.spot, COL.spot, 0.24);
-      for (const [x, y, z] of [[0.1, 0.4, 0.06], [0.1, 0.55, -0.07], [-0.1, 0.46, 0.04], [0.02, 0.5, 0.135], [0.02, 0.4, -0.135], [0, 0.2, 0.125], [0, 0.14, -0.125]] as const) body.add(BALL(0.03, COL.black, x, y, z, 0.9));
-      for (const s of [-1, 1]) body.add(CONE(0.035, 0.07, COL.spot, -0.01, 0.84, s * 0.07, 4));
-      body.add(B(0.07, 0.05, 0.11, COL.white, 0.1, 0.71, 0));
-      body.add(B(0.02, 0.18, 0.03, COL.spot, -0.13, 0.2, 0).rotZ(0.8));
-      g.add(body.rotZ(-0.18));
-      g.add(polearm(o, 0.46, 'club', 0.16, 0.16));
-      dress(g, o, 0.62);
-      break;
-    }
-    case 'hoplite': {
-      // 重盾：红披风、一面大金盾、带高冠的头盔、一杆长矛
-      g.add(base(o.ally, 0.34));
-      man(g, COL.bronze, COL.skinPale, COL.gold, 0.28);
-      g.add(B(0.03, 0.44, 0.3, PAL.greece.cloth2, -0.115, 0.22, 0));
-      g.add(B(0.24, 0.16, 0.04, PAL.greece.cloth2, -0.02, 0.84, 0));
-      g.add(cyl({ r0: 0.22, r1: 0.22, h: 0.03, sides: 12, col: c(COL.gold), smooth: true }).rotX(Math.PI / 2).translate(0.11, 0.46, -0.18));
-      g.add(cyl({ r0: 0.08, r1: 0.08, h: 0.035, sides: 8, col: c(PAL.greece.cloth), smooth: true }).rotX(Math.PI / 2).translate(0.11, 0.46, -0.185));
-      g.add(polearm(o, 0.86, 'spear'));
-      dress(g, o);
-      break;
-    }
-    case 'anubis': {
-      // 胡狼守卫：高个子、黑身子、长吻竖耳、金领、一杆权杖
-      g.add(base(o.ally, 0.3));
-      g.add(B(0.09, 0.36, 0.1, COL.black, 0, 0.02, -0.07));
-      g.add(B(0.09, 0.36, 0.1, COL.black, 0, 0.02, 0.07));
-      g.add(B(0.2, 0.14, 0.26, COL.gold, 0, 0.32, 0));
-      g.add(B(0.18, 0.3, 0.24, COL.black, 0, 0.42, 0, 0.02));
-      g.add(B(0.2, 0.05, 0.27, COL.gold, 0, 0.68, 0));
-      g.add(B(0.12, 0.12, 0.12, COL.black, 0, 0.74, 0));
-      g.add(B(0.16, 0.06, 0.07, COL.black, 0.1, 0.76, 0));
-      for (const s of [-1, 1]) g.add(CONE(0.03, 0.13, COL.black, -0.02, 0.86, s * 0.045, 4));
-      g.add(glow(B(0.02, 0.02, 0.09, COL.gold, 0.065, 0.81, 0)));
-      g.add(polearm(o, 0.84, 'halberd'));
-      dress(g, { ...o, mummy: false }, 0.7);
-      break;
-    }
     case 'sphinx': {
-      // 狮身战车：四只轮子的金台上卧着一头人面狮，头戴蓝金头巾
-      g.add(base(o.ally, 0.36));
+      // 狮身战车：四只轮子的金台上卧着一头人面狮，头戴蓝金头巾；车尾一面敌我的旗
       for (const sx of [-0.22, 0.2]) for (const s of [-1, 1]) g.add(CY(0.11, 0.11, 0.05, COL.woodDark, 0, 0, 0, 10).rotX(Math.PI / 2).translate(sx, 0.11, s * 0.24 - 0.025 * s));
       g.add(B(0.66, 0.06, 0.44, COL.gold, 0, 0.14, 0));
       g.add(B(0.5, 0.2, 0.26, PAL.egypt.wall, -0.04, 0.2, 0, 0.03));
@@ -650,6 +502,8 @@ export function unitGeo(o: UnitLook): Geo {
       g.add(B(0.1, 0.26, 0.28, PAL.egypt.cloth, 0.14, 0.38, 0));
       g.add(B(0.04, 0.05, 0.3, COL.gold, 0.2, 0.6, 0));
       g.add(glow(BALL(0.06, PAL.egypt.glow, -0.26, 0.46, 0)));
+      g.add(B(0.02, 0.5, 0.02, COL.black, -0.3, 0.2, 0.16));
+      g.add(B(0.2, 0.14, 0.03, flag, -0.4, 0.56, 0.16));
       if (o.tier >= 2) g.add(B(0.68, 0.02, 0.46, PAL.egypt.cloth, 0, 0.2, 0));
       if (o.bronze) g.add(B(0.3, 0.05, 0.3, COL.bronze, -0.06, 0.4, 0));
       if (o.thunder) g.add(glow(BALL(0.05, COL.azure, 0.28, 0.5, 0)));
@@ -657,12 +511,11 @@ export function unitGeo(o: UnitLook): Geo {
       break;
     }
     case 'serpent': {
-      // 羽蛇：一串翠金相间的身子在半空里盘着，红头、金冠、两排羽翼
-      g.add(base(o.ally, 0.3));
+      // 羽蛇：一串翠金相间的身子在半空里盘着，红头、金冠、两排羽翼；尾巴梢上一截敌我的颜色
       for (let i = 0; i < 9; i++) {
         const t = i / 8;
         const x = -0.5 + t * 0.9, y = 0.5 + Math.sin(t * 5.2) * 0.16, z = Math.cos(t * 5.2) * 0.12;
-        g.add(BALL(0.1 - t * 0.02 + (i === 8 ? 0.05 : 0), i === 8 ? PAL.aztec.cloth2 : i % 2 ? PAL.aztec.cloth : COL.gold, x, y, z));
+        g.add(BALL(0.1 - t * 0.02 + (i === 8 ? 0.05 : 0), i === 8 ? PAL.aztec.cloth2 : i === 0 ? flag : i % 2 ? PAL.aztec.cloth : COL.gold, x, y, z));
         if (i > 1 && i < 7) for (const s of [-1, 1]) g.add(B(0.05, 0.02, 0.2, i % 2 ? PAL.aztec.cloth2 : PAL.aztec.cloth, x, y + 0.02, z + s * 0.16).rotX(s * 0.3));
       }
       g.add(B(0.14, 0.05, 0.1, PAL.aztec.cloth2, 0.5, 0.42, -0.02));
@@ -672,31 +525,12 @@ export function unitGeo(o: UnitLook): Geo {
       if (o.thunder) g.add(glow(BALL(0.05, COL.azure, 0.56, 0.6, 0)));
       break;
     }
-    case 'colossus': {
-      // 青铜巨像：方头方脑的铜人，一杆大戟
-      const m = o.mummy ? COL.linen : PAL.qin.metal;
-      const dk = mul(m, 0.7) as Vec3;
-      g.add(base(o.ally, 0.34));
-      g.add(B(0.14, 0.34, 0.15, dk, 0, 0.02, -0.12));
-      g.add(B(0.14, 0.34, 0.15, dk, 0, 0.02, 0.12));
-      g.add(B(0.3, 0.38, 0.5, m, 0, 0.34, 0, 0.04));
-      g.add(B(0.18, 0.16, 0.18, m, 0.02, 0.72, 0));
-      g.add(B(0.2, 0.05, 0.22, PAL.qin.roof, 0.02, 0.88, 0));
-      for (const s of [-1, 1]) {
-        g.add(B(0.15, 0.16, 0.16, o.bronze ? COL.bronze : m, 0, 0.58, s * 0.33));
-        g.add(B(0.1, 0.3, 0.1, dk, 0.03, 0.3, s * 0.34));
-      }
-      g.add(B(0.02, 0.22, 0.3, PAL.qin.cloth, 0.155, 0.4, 0));
-      g.add(glow(B(0.02, 0.03, 0.1, PAL.qin.glow, 0.115, 0.79, 0)));
-      g.add(polearm(o, 1.0, 'halberd', 0.14, 0.36));
-      if (o.tier >= 2) g.add(B(0.32, 0.03, 0.52, COL.gold, 0, 0.7, 0));
-      break;
-    }
-    case 'hydra': {
-      // 九头蛇：一团墨绿的身子，掉血越多头越多
-      g.add(base(o.ally, 0.36));
+    default: {
+      // 九头蛇：一团墨绿的身子，掉血越多头越多；背上插着一面敌我的旗
       g.add(blob({ size: [0.34, 0.2, 0.3], subdiv: 1, noise: 0, smooth: true, col: c(COL.leafDark) }).translate(-0.06, 0.22, 0));
       g.add(CONE(0.1, 0.4, COL.leafDark, 0, 0, 0, 6).rotZ(1.3).translate(-0.3, 0.2, 0));
+      g.add(B(0.02, 0.44, 0.02, COL.black, -0.2, 0.3, 0));
+      g.add(B(0.2, 0.14, 0.03, flag, -0.31, 0.62, 0));
       const n = Math.max(1, Math.min(4, o.heads));
       for (let i = 0; i < n; i++) {
         const z = n === 1 ? 0 : (i / (n - 1) - 0.5) * 0.44;
@@ -705,10 +539,8 @@ export function unitGeo(o: UnitLook): Geo {
         g.add(B(0.2, 0.09, 0.11, o.bronze ? COL.bronze : COL.leaf, 0.3, 0.2 + hgt, z));
         g.add(glow(B(0.02, 0.025, 0.07, o.thunder ? COL.azure : o.obsidian ? COL.purple : COL.lava, 0.4, 0.25 + hgt, z)));
       }
-      break;
     }
   }
-  void p;
   return g;
 }
 

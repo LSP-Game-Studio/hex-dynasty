@@ -112,6 +112,9 @@ importers:
 
   packages/game:
     dependencies:
+      '@dream/anim':
+        specifier: workspace:*
+        version: link:../../engine/packages/anim
       '@dream/engine':
         specifier: workspace:*
         version: link:../../engine/packages/engine

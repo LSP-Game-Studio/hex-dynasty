@@ -1,6 +1,8 @@
 // 3D 的世界：自己的六边形岛在近处，身后一片扇形的陆地伸向三座对手的城；仗就在岛和城之间的那条长地上打。
-// 四个机位：建造（高俯视，岛占画面一半）、仪式（同一个角度凑近一点，看连锁一波一波点亮）、侦察（看对手的城）、
-// 开战（压低、横过来看——己方在左，对手在右）。
+// 五个机位：建造（高俯视，岛占画面一半）、仪式（同一个角度凑近一点，看连锁一波一波点亮）、侦察（看对手的城）、
+// 出营列阵（在自己军队的身后上方，顺着进攻的方向看：岛上靠左的兵营，兵就走在画面的左路）、
+// 开战（压低、横过来看——己方在左，对手在右；从出营列阵到开战只转这一次）。
+// 兵：人形的带骨骼（troops.ts），狮身战车、羽蛇、九头蛇是整块的身子加过程动作；敌我靠描边的颜色、背上的旗和盾的边，脚下没有底盘。
 // 这里只管画和拾取：岛是什么样、兵在哪、谁打了谁，全读内核；内核的战场 20 步/秒，画面在两步之间插值。
 import { buildEnvMap, skyEnv } from '@dream/engine';
 import type { Instance, Material, Mesh, Renderer, SkinnedInstance } from '@dream/engine';
@@ -871,6 +873,8 @@ export class World {
     const base = Math.atan2(dz, dx);
     const t = b.t - BATTLE_DT * (1 - alpha);
     let bars = 0;
+    // 血条横在画面上：平常沿着进攻的方向（侧着看），整场从身后看的时候沿着横向
+    const bx = this.behind ? -dz : dx, bz = this.behind ? dx : dz, barYaw = Math.atan2(bz, bx);
     const barMesh = this.mesh('bar', () => box([1, 0.03, 1], { col: [1, 1, 1], base: true }).setMat(MAT_GLOW));
     const bar = (x: number, y: number, z: number, len: number, depth: number, col: Vec3): void => {
       let inst = this.hpBars[bars];
@@ -881,7 +885,7 @@ export class World {
       bars++;
       inst.visible = true;
       inst.setTint(col[0], col[1], col[2]);
-      inst.setMatrix(trs(this.m, x, y, z, -base, 0, 0, len, 1, depth));
+      inst.setMatrix(trs(this.m, x, y, z, -barYaw, 0, 0, len, 1, depth));
     };
     for (const u of b.units) {
       let v = this.units.get(u.id);
@@ -1062,11 +1066,11 @@ export class World {
         const f = Math.max(0, Math.min(1, u.hp / u.maxHp));
         bar(wx, top, wz, w + 0.1, 0.24, [0.03, 0.03, 0.03]);
         const off = -w / 2 + (w * f) / 2;
-        bar(wx + dx * off, top + 0.012, wz + dz * off, Math.max(0.02, w * f), 0.15, u.side === 0 ? [0.25, 1.0, 0.4] : [1.1, 0.16, 0.14]);
+        bar(wx + bx * off, top + 0.012, wz + bz * off, Math.max(0.02, w * f), 0.15, u.side === 0 ? [0.25, 1.0, 0.4] : [1.1, 0.16, 0.14]);
         if (u.shield > 0) {
           const g = Math.max(0.02, Math.min(1, u.shield / u.maxHp));
           const og = -w / 2 + (w * g) / 2;
-          bar(wx + dx * og - dz * -0.11, top + 0.024, wz + dz * og + dx * -0.11, w * g, 0.07, [1.3, 1.0, 0.25]);
+          bar(wx + bx * og - bz * -0.11, top + 0.024, wz + bz * og + bx * -0.11, w * g, 0.07, [1.3, 1.0, 0.25]);
         }
       }
     }

@@ -711,7 +711,6 @@ export class Game implements HudHost {
       this.world.camRate = Math.max(1, rate);
       this.world.setView('muster', run.target, false, 1);
       this.sound.cue('muster');
-      this.say('出营', C.brass, 1.2);
       this.dirty = true;
     } else if (this.muster >= 0) {
       this.muster += real * rate;
@@ -721,7 +720,7 @@ export class Game implements HudHost {
         this.musterBeat = 2;
         this.world.setView('muster', run.target, false, 2);
         this.sound.ambience(1);
-        this.say(`迎战${EMPIRE[run.rivals[run.target]!.empire].short}`, C.brass, 1.6);
+        this.say(`迎战${EMPIRE[run.rivals[run.target]!.empire].short}`, C.brass, 0.9);
         this.dirty = true;
       } else if (this.musterBeat === 2 && this.muster >= MUSTER_OUT + MUSTER_MARCH) {
         // 第三拍 列阵：两军站定对峙，镜头拉远把对手的阵也收进来，吹号
@@ -729,7 +728,6 @@ export class Game implements HudHost {
         this.world.setView('muster', run.target, false, 3);
         this.sound.cue('horn');
         this.world.standoff(b);
-        this.say('两军列阵', C.brass, 0.9);
         this.dirty = true;
       } else if (this.muster >= MUSTER_SECONDS) {
         // 第四拍 接战：开打，镜头这时候才绕到侧面

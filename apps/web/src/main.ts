@@ -3,6 +3,7 @@
 // 起不来（没有 WebGPU、渲染器报错）时显示 index.html 里那一页 DOM——这是唯一允许的 DOM 回退。
 // 存档：localStorage；读不了就放在内存里。声音：WebAudio 现合成，第一次按下之后才出声（?mute=1 静音）；
 // assets/ 下有生成的音效、贴图、卡面时用上（没有也照常跑）。
+// 画质：渲染器按设备自己选档（quality: 'auto'），?q=low|mid|high 强制；现在是哪一档看 window.__game.perf().quality。
 // 地址参数和调试接口见 packages/game/src/game.ts 开头；调试：window.__game、window.__sound。
 import type { BuildInfo } from '@dream/buildinfo';
 import { mountBuildBadge } from '@dream/buildinfo/badge';
@@ -93,8 +94,12 @@ async function boot(): Promise<void> {
   let renderer: Renderer;
   try {
     const gpu = await createGpuContext(canvas);
+    // 画质档交给引擎：手机低档、平板中档、桌面高档（高档什么都不动，画面和不写这一项逐像素相同）。
+    // 地址参数 q=low|mid|high|auto、sr=像素比、rt=compact|full、dr=0 可以强制（见 engine 的 quality.ts）
     renderer = await Renderer.create(gpu, {
       autoResize: true,
+      quality: 'auto',
+      qualityParams: params,
       onError: (m) => {
         console.error(m);
         if (window.__ready !== true) fail('画面起不来', '渲染器报错了。', m);

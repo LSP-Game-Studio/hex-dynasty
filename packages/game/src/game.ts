@@ -3,6 +3,8 @@
 // 然后才是实时的战场：内核每秒走 20 步，画面在两步之间插值。
 // 存档：局外（难度梯）和进行到建造阶段的那一局，每次改动之后写一遍；打到一半关掉 = 回到那一年开战之前。
 // 地址参数：?seed=数字（固定随机）  ?fresh=1（不读存档）  ?mute=1  ?speed=倍数（QA 快进）  ?cam=behind（整场仗都从自己军队的身后看，不转镜头；对照用）
+//   ?stress=年数（量帧时间用的大场面，不用手操作：开一局 → 两边各长这么多年 → 打中间的对手，仗打完接着再开一仗；不读也不写存档）
+//     配 &horde=倍数（两边步兵乘几倍，缺省 3）  &empire=帝国（缺省 qin）  &hold=秒（仗打到这个战场时间就停住，截图对照用）；没给 seed 时用 11
 // 调试：window.__game（state / act / find / hexScreen / cheat……）。
 import type { Renderer } from '@dream/engine';
 import type { Vec3 } from '@dream/format';
@@ -81,8 +83,8 @@ export interface GameApi {
   canPlace(card: number, hex: number): boolean;
   /** 沙盘铺成什么样了（验收用）：战场和城脚下平不平、最高最低各多少、按哪四个帝国铺的；还没铺是 null */
   land(): { flat: boolean; peak: number; low: number; empires: string[] } | null;
-  /** 画面的读数：最近 120 帧的帧时间、绘制次数、实例数 */
-  perf(): { frameMs: number; worstMs: number; cpuMs: number; gpuMs: number | null; drawCalls: number; instances: number; triangles: number; units: number; troops: World['troopStats'] };
+  /** 画面的读数：最近 120 帧的帧时间、绘制次数、实例数；quality = 渲染器的画质档（renderer.quality.label，没开画质档是 null） */
+  perf(): { frameMs: number; worstMs: number; cpuMs: number; gpuMs: number | null; drawCalls: number; instances: number; triangles: number; units: number; troops: World['troopStats']; quality: string | null };
   cheat: {
     gold(n: number): void;
     oracle(n: number): void;
@@ -174,6 +176,10 @@ export class Game implements HudHost {
   /** 正按着 Alt：浮窗和预告里的战力差写出精确的数 */
   private alt = false;
   private readonly seedParam: number | null;
+  /** ?stress：量帧时间用的大场面（null = 没开） */
+  private readonly stress: { years: number; horde: number; empire: Empire } | null;
+  /** ?hold=秒：仗打到这个战场时间就停住（0 = 不停） */
+  private readonly hold: number;
   private readyResolve: (() => void) | null = null;
   private last = 0;
   private time = 0;
@@ -219,8 +225,10 @@ export class Game implements HudHost {
     this.paramSpeed = Math.max(0.1, Number(o.params.get('speed') ?? 1) || 1);
     world.behind = o.params.get('cam') === 'behind';
     this.classicFloat = o.params.get('hover') === 'exact';
-    const sp = o.params.get('seed');
-    this.seedParam = sp !== null ? Number(sp) >>> 0 : null;
+    const sp = o.params.get('seed'), st = o.params.get('stress'), emp = o.params.get('empire');
+    this.seedParam = sp !== null ? Number(sp) >>> 0 : st !== null ? 11 : null;
+    this.stress = st === null ? null : { years: Math.max(0, Number(st) || 8), horde: Math.max(1, Number(o.params.get('horde') ?? 3) || 3), empire: emp !== null && emp in EMPIRE ? (emp as Empire) : 'qin' };
+    this.hold = Math.max(0, Number(o.params.get('hold') ?? 0) || 0);
     this.titleDiff = Math.min(meta.unlocked, 0);
     if (meta.run !== null) this.titleEmpire = meta.run.empire;
     this.ready = new Promise((res) => (this.readyResolve = res));
@@ -228,7 +236,9 @@ export class Game implements HudHost {
 
   static async create(o: GameOptions): Promise<Game> {
     const r = o.renderer;
-    const saved = o.params.get('fresh') === '1' ? null : parseMeta(o.kv.getItem(SAVE_KEY));
+    // ?stress 不碰玩家的存档
+    if (o.params.has('stress')) o = { ...o, kv: memoryKv() };
+    const saved = o.params.get('fresh') === '1' || o.params.has('stress') ? null : parseMeta(o.kv.getItem(SAVE_KEY));
     const meta = saved ?? createMeta();
     const world = World.create(r, o.textures ?? {}, meta.run?.empire ?? 'egypt');
     const ui = createUi({ measure: createCanvasMeasure(new OffscreenCanvas(8, 8).getContext('2d')!), glyphs: '0123456789,.:−-+×⚡ ', sprites: o.icons?.sprites ?? {} });
@@ -238,6 +248,7 @@ export class Game implements HudHost {
     world.setView('build', 1, true);
     game.attachInput();
     game.layout();
+    if (game.stress !== null) game.startStress();
     o.sound.ambience(0);
     r.warm();
     await r.ready();
@@ -642,6 +653,19 @@ export class Game implements HudHost {
 
   // ───────────────────────── 仪式、开战 ─────────────────────────
 
+  /** ?stress：开一局（开局三选一拿第一张）→ 两边各长几年 → 打中间的对手；仗打完 stepBattle 直接再开一仗 */
+  private startStress(): void {
+    const s = this.stress;
+    if (s === null) return;
+    this.titleEmpire = s.empire;
+    this.act('start');
+    if (this.screen === 'loot') this.act('loot', 0);
+    this.api().cheat.grow(s.years);
+    this.act('target', 1);
+    this.horde = s.horde;
+    this.startBattle();
+  }
+
   private startBattle(): void {
     const run = this.run;
     if (run === null || this.screen !== 'build') return;
@@ -765,7 +789,7 @@ export class Game implements HudHost {
   private stepBattle(b: Battle, real: number): void {
     this.acc += real * this.speed * this.paramSpeed;
     let steps = 0;
-    while (this.acc >= BATTLE_DT && steps < 24 && !b.over) {
+    while (this.acc >= BATTLE_DT && steps < 24 && !b.over && !(this.hold > 0 && b.t >= this.hold)) {
       stepBattle(b);
       this.acc -= BATTLE_DT;
       steps++;
@@ -815,6 +839,16 @@ export class Game implements HudHost {
     }
     if (this.endAt >= 0 && this.time >= this.endAt) {
       this.endAt = -1;
+      if (this.stress !== null) {
+        // ?stress：不出战报（不走 endBattle，这一局原样不动），同一个阵容再开一仗
+        this.world.clearBattle();
+        this.battle = null;
+        this.screen = 'build';
+        this.run!.phase = 'build';
+        this.horde = this.stress.horde;
+        this.startBattle();
+        return;
+      }
       this.report = endBattle(this.run!, b);
       this.screen = 'report';
       this.sound.ambience(0);
@@ -1319,7 +1353,7 @@ export class Game implements HudHost {
       perf: () => {
         const f = this.frameMs.slice().sort((a, b) => a - b);
         const s = this.r.stats;
-        return { frameMs: f.length > 0 ? f[Math.floor(f.length / 2)]! : 0, worstMs: f.length > 0 ? f[f.length - 1]! : 0, cpuMs: s.cpuMs, gpuMs: s.gpuMs, drawCalls: s.drawCalls, instances: s.instances, triangles: s.triangles, units: this.world.unitCount, troops: this.world.troopStats };
+        return { frameMs: f.length > 0 ? f[Math.floor(f.length / 2)]! : 0, worstMs: f.length > 0 ? f[f.length - 1]! : 0, cpuMs: s.cpuMs, gpuMs: s.gpuMs, drawCalls: s.drawCalls, instances: s.instances, triangles: s.triangles, units: this.world.unitCount, troops: this.world.troopStats, quality: this.r.quality?.label ?? null };
       },
       cheat: {
         gold: (v) => {

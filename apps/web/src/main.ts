@@ -4,6 +4,8 @@
 // 存档：localStorage；读不了就放在内存里。声音：WebAudio 现合成，第一次按下之后才出声（?mute=1 静音）；
 // assets/ 下有生成的音效、贴图、卡面时用上（没有也照常跑）。
 // 地址参数和调试接口见 packages/game/src/game.ts 开头；调试：window.__game、window.__sound。
+import type { BuildInfo } from '@dream/buildinfo';
+import { mountBuildBadge } from '@dream/buildinfo/badge';
 import { Renderer, WebGpuUnavailableError, createGpuContext } from '@dream/engine';
 import { Game, NullSound, SynthSound, memoryKv } from '@hex/game';
 import type { GameApi, IconSheet, KeyValue, SampleManifest } from '@hex/game';
@@ -17,6 +19,11 @@ declare global {
     __sound?: SynthSound;
   }
 }
+
+/** 构建时注入（vite.config.ts 的 buildInfo 插件）：这一版的版本号 */
+declare const __BUILD__: BuildInfo;
+// 角上的版本号（点一下复制完整的版本号）；同时挂到 window.__BUILD__。?bare=1 时不显示
+mountBuildBadge(__BUILD__, { corner: 'br', copiedText: '已复制' });
 
 function fail(title: string, text: string, detail = ''): void {
   const box = document.getElementById('fallback')!;

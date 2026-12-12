@@ -8,7 +8,7 @@
 //   开战    上：两军血量的拔河条；下：神迹、倍速
 //   盖在上面的：战报、战利品、结局、帮助
 // 每帧在变的数（血量条、充能）是 Cell：改了只改实例行，不对账、不布局。
-import { t } from '@dream/i18n';
+import { isSourceLanguage, t } from '@dream/i18n';
 import { bar, box, col, image, row, text } from '@dream/ui';
 import type { Cell, Layout, Look, Rgba, UiNode } from '@dream/ui';
 import {
@@ -298,7 +298,7 @@ function title(h: HudHost): UiNode[] {
       ],
     );
   });
-  const diffs = DIFFICULTY.map((d, i) => button(`diff-${i}`, t(d.name), () => h.act('diff', i), { kind: i === h.titleDiff ? 'primary' : 'plain', disabled: i > m.unlocked, w: 104, h: 40, ...(i > m.unlocked ? { sub: t('未解锁') } : {}) }));
+  const diffs = DIFFICULTY.map((d, i) => button(`diff-${i}`, t(d.name), () => h.act('diff', i), { kind: i === h.titleDiff ? 'primary' : 'plain', disabled: i > m.unlocked, w: isSourceLanguage() ? 104 : 132, h: 40, ...(i > m.unlocked ? { sub: t('未解锁') } : {}) }));
   return [
     box({ key: 'title-shade', layout: { inset: { left: 0, top: 0, right: 0, bottom: 0 } }, look: { fill: [0.02, 0.03, 0.05, 0.62] } }),
     col({ key: 'title', layout: { inset: { left: 0, right: 0, top: 44 }, align: 'center', gap: 13 } }, [
@@ -326,7 +326,7 @@ function ledger(h: HudHost, run: Run, ev: Eval): UiNode {
   const tier = playerTier(run);
   const lit = ev.cascade.acts.filter((a) => a > 0).length, total = ev.cascade.acts.reduce((s, a) => s + a, 0);
   const next = tier >= 3 ? null : TUNE.tierAt[tier - 1]!;
-  return panel({ id: 'ledger', layout: { width: 270, inset: { left: 16, top: 16 } } }, [
+  return panel({ id: 'ledger', layout: { width: isSourceLanguage() ? 270 : 316, inset: { left: 16, top: 16 } } }, [
     row({ layout: { gap: 8, align: 'center' } }, [T(EMP_ICON[e], 18, EMP_UI[e], 800), T(t(EMPIRE[e].short), 17, C.ink, 800, { wrap: false }), tag(t(DIFFICULTY[run.diff]!.name), C.inkSoft, 11), box({ layout: { grow: 1 } }), tag(t(TIER_NAME[tier - 1]!), tier >= 2 ? C.brass : C.inkSoft, 11.5)]),
     row({ layout: { justify: 'between', align: 'center' } }, [T(t('第 {year} 年', { year: run.year }), 14, C.inkSoft, 400, { id: 'year' }), T(hearts(run.hearts), 17, C.red, 700, { id: 'hearts' })]),
     kv(t('战果'), t('{wins} / {need} 胜', { wins: run.wins, need: WINS_NEEDED }), C.brass, 'wins'),
@@ -377,7 +377,7 @@ function rivalPanel(h: HudHost, run: Run, ev: Eval): UiNode {
     );
   });
   const news = run.news ?? null;
-  return panel({ id: 'rivals', layout: { width: 318, inset: { right: 16, top: 16 }, gap: 6 } }, [
+  return panel({ id: 'rivals', layout: { width: isSourceLanguage() ? 318 : 346, inset: { right: 16, top: 16 }, gap: 6 } }, [
     row({ layout: { justify: 'between', align: 'center' } }, [T(t('今年打谁'), 15, C.ink, 700), T(t('打赢谁就缴获谁的那张牌'), 12, C.inkDim)]),
     ...rows,
     ...(news !== null && run.rivals[news.winner] !== undefined && run.rivals[news.loser] !== undefined ? [T(t('去年{winner}打赢了{loser}：{loser}少长了一张牌。', { winner: t(EMPIRE[run.rivals[news.winner]!.empire].short), loser: t(EMPIRE[run.rivals[news.loser]!.empire].short) }), 11.5, C.inkDim, 400, { id: 'rival-news' })] : []),
@@ -502,7 +502,7 @@ function hexPanel(h: HudHost, run: Run, ev: Eval): UiNode | null {
     } else if (d !== 'capital') kids.push(T(t('点一下选中它：升级、转向、拆除。按住拖：合并、搬走、互换（不花钱）。'), 12, C.inkDim));
     else kids.push(T(t('点一下选中它：转王令的方向。'), 12, C.inkDim));
   }
-  return panel({ id: 'hexpanel', layout: { width: 270, inset: { left: 16, top: 356 }, gap: 6 } }, kids);
+  return panel({ id: 'hexpanel', layout: { width: isSourceLanguage() ? 270 : 316, inset: { left: 16, top: 356 }, gap: 6 } }, kids);
 }
 
 function handBar(h: HudHost, run: Run): UiNode {
@@ -644,7 +644,7 @@ function battleHud(h: HudHost, run: Run, b: Battle): UiNode[] {
     ]),
   ]);
   const miracleBtn = col(
-    { id: 'btn-miracle', key: 'btn-miracle', layout: { width: 330, height: 66, padding: [8, 14], gap: 4, justify: 'center', shrink: 0 }, look: { fill: ready ? C.brass : C.button, radius: 10, border: { width: 2, color: ready ? [1, 0.9, 0.5, 1] : C.edgeBright } }, states: { hover: { fill: ready ? [1, 0.74, 0.22, 1] : C.buttonHover } }, onTap: () => h.act('miracle') },
+    { id: 'btn-miracle', key: 'btn-miracle', layout: { width: isSourceLanguage() ? 330 : 410, height: 66, padding: [8, 14], gap: 4, justify: 'center', shrink: 0 }, look: { fill: ready ? C.brass : C.button, radius: 10, border: { width: 2, color: ready ? [1, 0.9, 0.5, 1] : C.edgeBright } }, states: { hover: { fill: ready ? [1, 0.74, 0.22, 1] : C.buttonHover } }, onTap: () => h.act('miracle') },
     [
       row({ layout: { justify: 'between' } }, [T(t('神迹：{miracle}', { miracle: t(def.miracle) }), 15, ready ? C.brassInk : C.ink, 800, { wrap: false }), T(ready ? (def.aimed ? t('点战场 / 空格') : t('空格')) : t('充能中'), 11.5, ready ? C.brassInk : C.inkSoft, 400, { wrap: false })]),
       bar(h.cells.miracle, { fill: ready ? C.brassInk : C.brass, back: [0, 0, 0, 0.45], radius: 4, layout: { height: 8 } }),
@@ -787,12 +787,12 @@ function bookPanel(h: HudHost, run: Run): UiNode {
       return box({ key: `part-${k}`, layout: { padding: [2, 7], shrink: 0 }, look: { fill: lack ? [0, 0, 0, 0.25] : [color[0], color[1], color[2], 0.16], radius: 6, border: { width: 1, color } } }, [T(partText, 12, color, 700, { wrap: false })]);
     });
     return col({ id: `book-${r.key}`, key: `book-${r.key}`, layout: { padding: [7, 10], gap: 4 }, look: { fill: st?.done === true ? [0.2, 0.16, 0.06, 0.9] : [0, 0, 0, 0.2], radius: 9, border: { width: 1, color: st?.done === true ? C.brass : C.edge } } }, [
-      row({ layout: { gap: 8, align: 'center' } }, [T(t(r.name), 15.5, st?.done === true ? C.brass : C.ink, 800, { wrap: false, layout: { width: 104, shrink: 0 } }), tag(status[0], status[1], 11.5), ...parts, box({ layout: { grow: 1 } }), T(t(r.how), 12.5, C.inkSoft, 400, { wrap: false })]),
+      row({ layout: { gap: 8, align: 'center' } }, [T(t(r.name), 15.5, st?.done === true ? C.brass : C.ink, 800, { wrap: false, layout: { width: isSourceLanguage() ? 104 : 156, shrink: 0 } }), tag(status[0], status[1], 11.5), ...parts, box({ layout: { grow: 1 } }), T(t(r.how), 12.5, C.inkSoft, 400, { wrap: false })]),
       T(t(r.tip), 12, st?.done === true ? C.inkSoft : C.inkDim),
     ]);
   });
-  return shade('book', panel({ id: 'book', layout: { width: 900, gap: 6, padding: 20 } }, [
-    row({ layout: { justify: 'between', align: 'center' } }, [T(t('配方册'), 22, C.brass, 800), T(t('摆对了有奖励：配方的主角那座建筑产出 ×{mul}（大约白升一级）。金色的是别国的牌——打赢它的主人才拿得到。', { mul: TUNE.recipeBoost }), 12.5, C.inkSoft)]),
+  return shade('book', panel({ id: 'book', layout: { width: isSourceLanguage() ? 900 : 1060, gap: 6, padding: 20 } }, [
+    row({ layout: { justify: 'between', align: 'center', ...(isSourceLanguage() ? {} : { gap: 16 }) } }, [T(t('配方册'), 22, C.brass, 800, isSourceLanguage() ? {} : { wrap: false, layout: { shrink: 0 } }), T(t('摆对了有奖励：配方的主角那座建筑产出 ×{mul}（大约白升一级）。金色的是别国的牌——打赢它的主人才拿得到。', { mul: TUNE.recipeBoost }), 12.5, C.inkSoft)]),
     ...rows,
     row({ layout: { justify: 'end' } }, [button('btn-book-close', t('合上'), () => h.act('book'), { kind: 'primary', w: 130, h: 40, sub: 'B / Esc' })]),
   ]));

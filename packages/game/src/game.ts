@@ -8,6 +8,7 @@
 // 调试：window.__game（state / act / find / hexScreen / cheat……）。
 import type { Renderer } from '@dream/engine';
 import type { Vec3 } from '@dream/format';
+import { t } from '@dream/i18n';
 import { cell, createCanvasMeasure, createUi } from '@dream/ui';
 import type { Rgba, SpriteInfo, Ui, UiProbe } from '@dream/ui';
 import {
@@ -613,9 +614,9 @@ export class Game implements HudHost {
       const after = this.ev?.cascade.acts.reduce((s, a) => s + a, 0) ?? 0;
       if (after > before) {
         this.sound.cue('chain');
-        this.say(`⚡ 连锁 +${after - before}：开战前多点亮 ${after - before} 次`, C.green, 2.4);
-      } else if (halfOnly) this.say(`${CARD[card.type].name}攒了半级：再叠一张同名牌升到三级`, C.brass, 2.2);
-      else if (stacked) this.say(`${CARD[card.type].name}升到 ${run.board.hexes[hex]!.level} 级`, C.brass, 1.6);
+        this.say(t('⚡ 连锁 +{n}：开战前多点亮 {n} 次', { n: after - before }), C.green, 2.4);
+      } else if (halfOnly) this.say(t('{name}攒了半级：再叠一张同名牌升到三级', { name: t(CARD[card.type].name) }), C.brass, 2.2);
+      else if (stacked) this.say(t('{name}升到 {level} 级', { name: t(CARD[card.type].name), level: run.board.hexes[hex]!.level }), C.brass, 1.6);
       return;
     }
     this.selectedHex = this.selectedHex === hex ? -1 : hex;
@@ -635,7 +636,14 @@ export class Game implements HudHost {
       this.world.celebrate(to, [1, 0.8, 0.3], true);
       this.selectedHex = to;
       this.refresh();
-      this.say(`两座并成一座：${name}升到 ${run.board.hexes[to]!.level} 级，空出一格${back > 0 ? `；攒着的半级折成 ${back} 金币` : ''}`, C.brass, 2.4);
+      const lv = run.board.hexes[to]!.level;
+      this.say(
+        back > 0
+          ? t('两座并成一座：{name}升到 {level} 级，空出一格；攒着的半级折成 {gold} 金币', { name: t(name), level: lv, gold: back })
+          : t('两座并成一座：{name}升到 {level} 级，空出一格', { name: t(name), level: lv }),
+        C.brass,
+        2.4,
+      );
       return true;
     }
     if (kind !== null) {
@@ -647,7 +655,7 @@ export class Game implements HudHost {
       return true;
     }
     this.sound.cue('error');
-    this.say(to === 0 ? '王城挪不了。' : !run.board.hexes[to]!.unlocked ? '那块地还没开。' : '搬不过去（那格不能建）。', C.orange);
+    this.say(to === 0 ? t('王城挪不了。') : !run.board.hexes[to]!.unlocked ? t('那块地还没开。') : t('搬不过去（那格不能建）。'), C.orange);
     return false;
   }
 
@@ -763,7 +771,7 @@ export class Game implements HudHost {
         this.musterBeat = 2;
         this.world.setView('muster', run.target, false, 2);
         this.sound.ambience(1);
-        this.say(`迎战${EMPIRE[run.rivals[run.target]!.empire].short}`, C.brass, 0.9);
+        this.say(t('迎战{empire}', { empire: t(EMPIRE[run.rivals[run.target]!.empire].short) }), C.brass, 0.9);
         this.dirty = true;
       } else if (this.musterBeat === 2 && this.muster >= MUSTER_OUT + MUSTER_MARCH) {
         // 第三拍 列阵：两军站定对峙，镜头拉远把对手的阵也收进来，吹号
@@ -813,8 +821,8 @@ export class Game implements HudHost {
       for (const m of fx.miracles) {
         this.sound.miracle(m.empire);
         this.shake = Math.max(this.shake, 0.016);
-        if (m.side === 1) this.say(`对手放了「${EMPIRE[m.empire].miracle}」！`, C.red, 1.4);
-        else this.say(`「${EMPIRE[m.empire].miracle}」`, C.brass, 1.4);
+        if (m.side === 1) this.say(t('对手放了「{miracle}」！', { miracle: t(EMPIRE[m.empire].miracle) }), C.red, 1.4);
+        else this.say(t('「{miracle}」', { miracle: t(EMPIRE[m.empire].miracle) }), C.brass, 1.4);
       }
     }
     this.cells.share.set(hpShare(b));
@@ -835,7 +843,7 @@ export class Game implements HudHost {
     if (b.over && this.endAt < 0) {
       this.endAt = this.time + 1.5;
       this.sound.cue(b.winner === 0 ? 'win' : 'lose');
-      this.say(b.winner === 0 ? '敌军溃散！' : '战线失守……', b.winner === 0 ? C.brass : C.red, 1.5);
+      this.say(b.winner === 0 ? t('敌军溃散！') : t('战线失守……'), b.winner === 0 ? C.brass : C.red, 1.5);
     }
     if (this.endAt >= 0 && this.time >= this.endAt) {
       this.endAt = -1;
@@ -861,7 +869,7 @@ export class Game implements HudHost {
     const b = this.battle;
     if (b === null || this.screen !== 'battle' || b.over) return;
     if (b.sides[0].miracle < 100) {
-      this.say('神迹还没攒满。', C.inkSoft, 1);
+      this.say(t('神迹还没攒满。'), C.inkSoft, 1);
       return;
     }
     const spot = at ?? bestSpot(b, 0) ?? [TUNE.fieldLen / 2, 0];
@@ -892,8 +900,8 @@ export class Game implements HudHost {
     if (rep !== null && rep.ascended > 0) {
       this.world.ascend(PAL[run.empire].glow);
       this.sound.cue('ascend');
-      this.say(`全国飞升：${TIER_NAME[rep.ascended - 1]}`, C.brass, 3);
-    } else if (this.screen === 'build') this.say(`第 ${run.year} 年`, C.ink, 1.6);
+      this.say(t('全国飞升：{tier}', { tier: t(TIER_NAME[rep.ascended - 1]!) }), C.brass, 3);
+    } else if (this.screen === 'build') this.say(t('第 {year} 年', { year: run.year }), C.ink, 1.6);
   }
 
   // ───────────────────────── 操作 ─────────────────────────
@@ -949,7 +957,7 @@ export class Game implements HudHost {
         this.world.setView('build', this.run.target);
         this.sound.cue('horn');
         this.refresh(false);
-        if (this.screen === 'build') this.say(`接着第 ${this.run.year} 年`, C.brass, 5);
+        if (this.screen === 'build') this.say(t('接着第 {year} 年', { year: this.run.year }), C.brass, 5);
         return true;
       }
       case 'quit':
@@ -1014,7 +1022,7 @@ export class Game implements HudHost {
         this.sound.cue('expand');
         this.selectedHex = -1;
         this.refresh();
-        this.say('开了一段外圈：三格新地。', C.green);
+        this.say(t('开了一段外圈：三格新地。'), C.green);
         return true;
       case 'upgrade':
         if (this.screen !== 'build' || !upgrade(run, n)) {
@@ -1039,7 +1047,7 @@ export class Game implements HudHost {
           this.demolishArmed = n;
           this.selectedHex = n;
           this.sound.cue('click');
-          this.say(`再点一次「确定拆」：拆掉${what}，退 ${back} 金币，这一格空出来。Esc 取消。`, C.orange, 4);
+          this.say(t('再点一次「确定拆」：拆掉{name}，退 {gold} 金币，这一格空出来。Esc 取消。', { name: t(what), gold: back }), C.orange, 4);
           this.dirty = true;
           return true;
         }
@@ -1048,7 +1056,7 @@ export class Game implements HudHost {
         this.sound.cue('demolish');
         this.selectedHex = -1;
         this.refresh();
-        this.say(`拆了${what}：退 ${back} 金币，空出一格`, C.brass, 2.2);
+        this.say(t('拆了{name}：退 {gold} 金币，空出一格', { name: t(what), gold: back }), C.brass, 2.2);
         return true;
       }
       case 'rotate':
@@ -1112,8 +1120,8 @@ export class Game implements HudHost {
         this.selectedCard = n < 0 || opening ? 0 : run.hand.length - 1;
         this.rotManual = false;
         this.refresh(false);
-        if (opening) this.say('选一张牌，指着一块空地：头顶的 ⚡ 就是放下去之后开战前会被点亮几次。', C.brass, 5);
-        else this.say(`第 ${run.year} 年`, C.ink, 1.6);
+        if (opening) this.say(t('选一张牌，指着一块空地：头顶的 ⚡ 就是放下去之后开战前会被点亮几次。'), C.brass, 5);
+        else this.say(t('第 {year} 年', { year: run.year }), C.ink, 1.6);
         return true;
       }
     }
@@ -1265,7 +1273,7 @@ export class Game implements HudHost {
   private key(code: string): void {
     this.sound.unlock();
     if (code === 'KeyM') {
-      this.say(this.sound.toggleMute() ? '静音' : '有声', C.inkSoft, 1);
+      this.say(this.sound.toggleMute() ? t('静音') : t('有声'), C.inkSoft, 1);
       return;
     }
     if (code === 'KeyH') return void this.act('help');

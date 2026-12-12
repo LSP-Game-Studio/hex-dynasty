@@ -1,3 +1,4 @@
+// i18n: strings
 // 所有的名字和数。规则在 cascade.ts / rules.ts / battle.ts / run.ts，它们只从这里拿数：调平衡只动这个文件。
 // 验收表（pnpm sim）就是在这些数上跑出来的，改了数要重跑。
 

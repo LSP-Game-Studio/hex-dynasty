@@ -8,8 +8,10 @@
 import type { BuildInfo } from '@dream/buildinfo';
 import { mountBuildBadge } from '@dream/buildinfo/badge';
 import { Renderer, WebGpuUnavailableError, createGpuContext } from '@dream/engine';
+import { language, missing, pickLanguage, setLanguage, t } from '@dream/i18n';
 import { Game, NullSound, SynthSound, memoryKv } from '@hex/game';
 import type { GameApi, IconSheet, KeyValue, SampleManifest } from '@hex/game';
+import en from '../../../locales/en.json';
 
 declare global {
   interface Window {
@@ -18,13 +20,33 @@ declare global {
     __game?: GameApi;
     /** 声音（调试：loaded 看生成的音效读进来几条，samplesPlayed 看放过几次） */
     __sound?: SynthSound;
+    __i18n?: { language: typeof language; missing: typeof missing };
   }
 }
+
+let storedLang: string | null = null;
+try {
+  storedLang = window.localStorage.getItem('lsp-lang');
+} catch {
+  storedLang = null;
+}
+const lang = pickLanguage({ search: location.search, stored: storedLang, preferred: navigator.languages, supported: ['zh', 'en'], fallback: 'en' });
+if (new URLSearchParams(location.search).has('lang')) {
+  try {
+    window.localStorage.setItem('lsp-lang', lang);
+  } catch {
+    // 隐私模式或禁用 localStorage 时忽略
+  }
+}
+setLanguage(lang, { en });
+window.__i18n = { language, missing };
+document.documentElement.lang = lang === 'zh' ? 'zh-Hans' : 'en';
+document.title = t('六边王朝');
 
 /** 构建时注入（vite.config.ts 的 buildInfo 插件）：这一版的版本号 */
 declare const __BUILD__: BuildInfo;
 // 角上的版本号（点一下复制完整的版本号）；同时挂到 window.__BUILD__。?bare=1 时不显示
-mountBuildBadge(__BUILD__, { corner: 'br', copiedText: '已复制' });
+mountBuildBadge(__BUILD__, { corner: 'br', copiedText: t('已复制') });
 
 function fail(title: string, text: string, detail = ''): void {
   const box = document.getElementById('fallback')!;
@@ -33,7 +55,7 @@ function fail(title: string, text: string, detail = ''): void {
   document.getElementById('fallback-detail')!.textContent = detail;
   box.classList.add('on');
   (document.getElementById('view') as HTMLCanvasElement).style.display = 'none';
-  window.__error = `${title}：${text}${detail ? `\n${detail}` : ''}`;
+  window.__error = `${t('{title}：{text}', { title, text })}${detail ? `\n${detail}` : ''}`;
 }
 
 /** localStorage；用不了（隐私模式、被禁）就放在内存里 */
@@ -102,12 +124,12 @@ async function boot(): Promise<void> {
       qualityParams: params,
       onError: (m) => {
         console.error(m);
-        if (window.__ready !== true) fail('画面起不来', '渲染器报错了。', m);
+        if (window.__ready !== true) fail(t('画面起不来'), t('渲染器报错了。'), m);
       },
     });
   } catch (e) {
-    if (e instanceof WebGpuUnavailableError) fail('这个浏览器不支持 WebGPU', '请用新版的 Chrome / Edge（桌面版 113 以上）打开。', e.message);
-    else fail('画面起不来', '渲染器没能启动。', String((e as Error)?.stack ?? e));
+    if (e instanceof WebGpuUnavailableError) fail(t('这个浏览器不支持 WebGPU'), t('请用新版的 Chrome / Edge（桌面版 113 以上）打开。'), e.message);
+    else fail(t('画面起不来'), t('渲染器没能启动。'), String((e as Error)?.stack ?? e));
     return;
   }
   let sound: SynthSound | NullSound;
@@ -129,4 +151,4 @@ async function boot(): Promise<void> {
   window.__ready = true;
 }
 
-boot().catch((e) => fail('启动失败', '出了点意外。', String((e as Error)?.stack ?? e)));
+boot().catch((e) => fail(t('启动失败'), t('出了点意外。'), String((e as Error)?.stack ?? e)));

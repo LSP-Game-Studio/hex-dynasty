@@ -9,6 +9,7 @@
     "@dream/anim": "workspace:*",
     "@dream/engine": "workspace:*",
     "@dream/format": "workspace:*",
+    "@dream/i18n": "workspace:*",
     "@dream/procgen": "workspace:*",
     "@dream/ui": "workspace:*",
     "@hex/kernel": "workspace:*"

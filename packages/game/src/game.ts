@@ -5,10 +5,11 @@
 // 地址参数：?seed=数字（固定随机）  ?fresh=1（不读存档）  ?mute=1  ?speed=倍数（QA 快进）  ?cam=behind（整场仗都从自己军队的身后看，不转镜头；对照用）
 //   ?stress=年数（量帧时间用的大场面，不用手操作：开一局 → 两边各长这么多年 → 打中间的对手，仗打完接着再开一仗；不读也不写存档）
 //     配 &horde=倍数（两边步兵乘几倍，缺省 3）  &empire=帝国（缺省 qin）  &hold=秒（仗打到这个战场时间就停住，截图对照用）；没给 seed 时用 11
+// 语言：标题画面右上角的按钮换语言（act('lang', 语言)），重新载入由页面做（GameOptions.languages）。
 // 调试：window.__game（state / act / find / hexScreen / cheat……）。
 import type { Renderer } from '@dream/engine';
 import type { Vec3 } from '@dream/format';
-import { t } from '@dream/i18n';
+import { language, t } from '@dream/i18n';
 import { cell, createCanvasMeasure, createUi } from '@dream/ui';
 import type { Rgba, SpriteInfo, Ui, UiProbe } from '@dream/ui';
 import {
@@ -19,7 +20,7 @@ import {
 } from '@hex/kernel';
 import type { Battle, Board, CardType, Cascade, Empire, Eval, Meta, Pulse, RecipeState, Report, Rival, Run, SpoilPlan, Trait, UnitKind } from '@hex/kernel';
 import type { Sound } from './audio';
-import { buildHud } from './hud';
+import { buildHud, otherLanguage } from './hud';
 import type { Banner } from './banners';
 import type { Chip, HudCells, HudHost, Preview, RecipeNote, Screen, SpoilInfo } from './hud';
 import { PULSE_COL, World } from './scene';
@@ -51,6 +52,11 @@ export interface GameOptions {
   /** 生成的贴图（名字 → 图）：没有就用场景自己画的 */
   textures?: Readonly<Record<string, ImageBitmap>>;
   icons?: IconSheet;
+  /**
+   * 玩家换语言（标题画面右上角的按钮）：supported 是这一版有的语言，choose(语言) 由页面去做——存下选择、带着新的 ?lang= 重新载入。
+   * 这个包不碰 DOM，所以交给页面；按下去之前存档已经写过一遍。没给就不出这个按钮
+   */
+  languages?: { supported: readonly string[]; choose(lang: string): void };
 }
 
 const SAVE_KEY = 'hex-dynasty.meta.v2';
@@ -159,6 +165,7 @@ export class Game implements HudHost {
   readonly cells: HudCells = { share: cell(0.5), miracle: cell(0), foeMiracle: cell(0) };
   titleEmpire: Empire = 'egypt';
   titleDiff = 0;
+  readonly langSwitch: string | null;
   speed = 1;
   alive: [number, number] = [0, 0];
   battleSeconds = 0;
@@ -171,6 +178,7 @@ export class Game implements HudHost {
   private readonly ui: Ui;
   private readonly world: World;
   private readonly icons: Set<string>;
+  private readonly chooseLanguage: ((lang: string) => void) | null;
   private paramSpeed: number;
   /** ?hover=exact：试放的浮窗用改之前的那一版（战力、人数各一行精确的数） */
   readonly classicFloat: boolean;
@@ -223,6 +231,9 @@ export class Game implements HudHost {
     this.world = world;
     this.meta = meta;
     this.icons = new Set(Object.keys(o.icons?.sprites ?? {}));
+    const langs = o.languages;
+    this.langSwitch = langs !== undefined ? otherLanguage(language(), langs.supported) : null;
+    this.chooseLanguage = langs !== undefined ? (lang) => langs.choose(lang) : null;
     this.paramSpeed = Math.max(0.1, Number(o.params.get('speed') ?? 1) || 1);
     world.behind = o.params.get('cam') === 'behind';
     this.classicFloat = o.params.get('hover') === 'exact';
@@ -935,6 +946,13 @@ export class Game implements HudHost {
         this.sound.cue('click');
         this.showDemo();
         this.dirty = true;
+        return true;
+      case 'lang':
+        // 换语言：只在标题画面上。先把存档写下去，再交给页面重新载入
+        if (this.screen !== 'title' || this.chooseLanguage === null || typeof arg !== 'string') return false;
+        this.sound.cue('click');
+        this.persist();
+        this.chooseLanguage(arg);
         return true;
       case 'diff':
         if (this.screen !== 'title' || n > this.meta.unlocked) return false;

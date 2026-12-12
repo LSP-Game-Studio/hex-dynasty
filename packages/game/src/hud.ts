@@ -1,5 +1,5 @@
 // 界面：@dream/ui 搭、显卡画（整页没有 DOM 元素）。这里只把 Game 的状态变成一棵界面树；点了什么都交回 Game.act。
-//   标题    选帝国、选难度、开始 / 继续
+//   标题    选帝国、选难度、开始 / 继续；右上角换语言（按钮上写另一种语言自己的名字，不过 t()）
 //   建造    左上：这一局的账；右上：三个对手（点一下定下要打谁，"侦察"去看它的城）；
 //           左中：指着的 / 选中的那一格（地形、建筑、它出什么、吃到什么词条、升级 / 转向 / 扩地）；
 //           下：手牌和"换牌 / 卖牌 / 开战"；岛上每座建筑头顶一排小牌子：⚡几次、吃到的词条；
@@ -8,7 +8,7 @@
 //   开战    上：两军血量的拔河条；下：神迹、倍速
 //   盖在上面的：战报、战利品、结局、帮助
 // 每帧在变的数（血量条、充能）是 Cell：改了只改实例行，不对账、不布局。
-import { isSourceLanguage, t } from '@dream/i18n';
+import { isSourceLanguage, languageName, primaryLanguage, t } from '@dream/i18n';
 import { bar, box, col, image, row, text } from '@dream/ui';
 import type { Cell, Layout, Look, Rgba, UiNode } from '@dream/ui';
 import {
@@ -138,6 +138,8 @@ export interface HudHost {
   cells: HudCells;
   titleEmpire: Empire;
   titleDiff: number;
+  /** 标题画面右上角"换语言"的按钮换到哪种语言（null = 不出这个按钮） */
+  langSwitch: string | null;
   speed: number;
   /** 战场上两边还活着几个 */
   alive: [number, number];
@@ -280,6 +282,11 @@ export function troopsText(list: readonly { kind: UnitKind; d: number }[]): stri
   return list.length > 2 ? t('{list} 等', { list: joined }) : joined;
 }
 const pctOf = (v: number): string => `${Math.round(v * 100)}%`;
+/** 换语言的按钮换到哪种：支持的语言里排在最前、又不是现在这种的那一个（只比主语言）；没有别的可换就是 null */
+export function otherLanguage(current: string, supported: readonly string[]): string | null {
+  const now = primaryLanguage(current);
+  return supported.find((l) => primaryLanguage(l) !== now) ?? null;
+}
 
 // ───────────────────────── 标题 ─────────────────────────
 
@@ -298,6 +305,7 @@ function title(h: HudHost): UiNode[] {
       ],
     );
   });
+  const lang = h.langSwitch;
   const diffs = DIFFICULTY.map((d, i) => button(`diff-${i}`, t(d.name), () => h.act('diff', i), { kind: i === h.titleDiff ? 'primary' : 'plain', disabled: i > m.unlocked, w: isSourceLanguage() ? 104 : 132, h: 40, ...(i > m.unlocked ? { sub: t('未解锁') } : {}) }));
   return [
     box({ key: 'title-shade', layout: { inset: { left: 0, top: 0, right: 0, bottom: 0 } }, look: { fill: [0.02, 0.03, 0.05, 0.62] } }),
@@ -316,6 +324,8 @@ function title(h: HudHost): UiNode[] {
         button('btn-help', t('怎么玩'), () => h.act('help'), { w: 120, h: 54, sub: 'H' }),
       ]),
     ]),
+    // 换语言：右上角是空的（版本号在右下角）；和难度按钮一样高。字是那种语言自己的写法，不翻译
+    ...(lang !== null ? [box({ key: 'title-lang', layout: { inset: { right: 16, top: 16 } } }, [button('btn-lang', languageName(lang), () => h.act('lang', lang), { h: 40 })])] : []),
   ];
 }
 

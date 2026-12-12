@@ -35,7 +35,7 @@ export async function start({ width = 1600, height = 900, headed = false } = {})
   const browser = await puppeteer.launch({
     executablePath: findBrowser(),
     headless: !headed,
-    args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--ignore-gpu-blocklist', '--use-angle=d3d11', '--disable-gpu-sandbox', '--autoplay-policy=no-user-gesture-required', `--window-size=${width},${height}`],
+    args: ['--lang=zh-CN', '--enable-unsafe-webgpu', '--enable-features=Vulkan', '--ignore-gpu-blocklist', '--use-angle=d3d11', '--disable-gpu-sandbox', '--autoplay-policy=no-user-gesture-required', `--window-size=${width},${height}`],
     defaultViewport: { width, height, deviceScaleFactor: 1 },
   });
   const log = [];

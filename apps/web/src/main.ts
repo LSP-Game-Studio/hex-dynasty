@@ -4,11 +4,12 @@
 // 存档：localStorage；读不了就放在内存里。声音：WebAudio 现合成，第一次按下之后才出声（?mute=1 静音）；
 // assets/ 下有生成的音效、贴图、卡面时用上（没有也照常跑）。
 // 画质：渲染器按设备自己选档（quality: 'auto'），?q=low|mid|high 强制；现在是哪一档看 window.__game.perf().quality。
+// 语言：?lang= → 存下的 lsp-lang → 浏览器偏好 → 英文；标题画面右上角的按钮换语言（存下选择、换掉 ?lang= 重新载入，见 chooseLanguage）。
 // 地址参数和调试接口见 packages/game/src/game.ts 开头；调试：window.__game、window.__sound。
 import type { BuildInfo } from '@dream/buildinfo';
 import { mountBuildBadge } from '@dream/buildinfo/badge';
 import { Renderer, WebGpuUnavailableError, createGpuContext } from '@dream/engine';
-import { language, missing, pickLanguage, setLanguage, t } from '@dream/i18n';
+import { language, languageUrl, missing, pickLanguage, setLanguage, t } from '@dream/i18n';
 import { Game, NullSound, SynthSound, memoryKv } from '@hex/game';
 import type { GameApi, IconSheet, KeyValue, SampleManifest } from '@hex/game';
 import en from '../../../locales/en.json';
@@ -30,7 +31,9 @@ try {
 } catch {
   storedLang = null;
 }
-const lang = pickLanguage({ search: location.search, stored: storedLang, preferred: navigator.languages, supported: ['zh', 'en'], fallback: 'en' });
+/** 这一版有的语言（标题画面上换语言的按钮在这几种之间换） */
+const LANGUAGES = ['zh', 'en'] as const;
+const lang = pickLanguage({ search: location.search, stored: storedLang, preferred: navigator.languages, supported: LANGUAGES, fallback: 'en' });
 if (new URLSearchParams(location.search).has('lang')) {
   try {
     window.localStorage.setItem('lsp-lang', lang);
@@ -42,6 +45,19 @@ setLanguage(lang, { en });
 window.__i18n = { language, missing };
 document.documentElement.lang = lang === 'zh' ? 'zh-Hans' : 'en';
 document.title = t('六边王朝');
+
+/**
+ * 玩家在标题画面上换语言：存下选择（lsp-lang，各游戏和门户共用），再换掉地址里的 ?lang= 重新载入——
+ * ?lang= 排在存下的选择前面，只存不换地址的话，带着 ?lang=zh 进来的页面重新载入又回到中文
+ */
+function chooseLanguage(next: string): void {
+  try {
+    window.localStorage.setItem('lsp-lang', next);
+  } catch {
+    // 存不了也照样换：地址里的 ?lang= 管这一次
+  }
+  location.replace(languageUrl(location.href, next));
+}
 
 /** 构建时注入（vite.config.ts 的 buildInfo 插件）：这一版的版本号 */
 declare const __BUILD__: BuildInfo;
@@ -140,7 +156,7 @@ async function boot(): Promise<void> {
     window.__sound = sound;
   }
   const [textures, icons] = await Promise.all([loadImages(import.meta.glob<string>('../../../assets/tex/*.{jpg,png,webp}', { eager: true, query: '?url', import: 'default' })), loadIcons()]);
-  const game = await Game.create({ renderer, canvas, kv: params.get('fresh') === '1' ? memoryKv() : browserKv(), sound, params, textures, ...(icons !== undefined ? { icons } : {}) });
+  const game = await Game.create({ renderer, canvas, kv: params.get('fresh') === '1' ? memoryKv() : browserKv(), sound, params, textures, languages: { supported: LANGUAGES, choose: chooseLanguage }, ...(icons !== undefined ? { icons } : {}) });
   window.__game = game.api();
   const loop = (now: number): void => {
     game.frame(now);

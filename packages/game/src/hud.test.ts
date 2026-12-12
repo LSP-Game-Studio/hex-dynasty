@@ -3,7 +3,7 @@ import { cell } from '@dream/ui';
 import type { UiNode } from '@dream/ui';
 import { beginBattle, createMeta, createRun, endBattle, evalPlayer, evalRival, recipeStates, runBattle } from '@hex/kernel';
 import type { Run } from '@hex/kernel';
-import { POWER_STEPS, buildHud, powerStep } from './hud';
+import { POWER_STEPS, buildHud, otherLanguage, powerStep } from './hud';
 import type { HudHost, Preview, Screen } from './hud';
 
 // 界面树在每个阶段都搭得出来、该有的控件都在（不起渲染器：只看树）。
@@ -14,7 +14,7 @@ function host(run: Run | null, screen: Screen, over: Partial<HudHost> = {}): Hud
     selectedCard: 0, selectedHex: -1, hoverHex: -1, dragging: -1, demolishArmed: -1, scouting: false, preview: null, exactPower: false, classicFloat: false, mustering: false, musterBeat: 0, banners: [], chips: [], ritual: null, toast: null,
     recipes: run !== null ? recipeStates(run.board, run.empire, evalPlayer(run)) : [], book: false,
     spoils: run !== null ? run.rivals.map((rv) => (rv.spoil === undefined ? null : { type: rv.spoil, level: 1, hex: 1, replaces: null, dPower: 3, dActs: 1, recipes: [] })) : [],
-    cells: { share: cell(0.5), miracle: cell(0), foeMiracle: cell(0) }, titleEmpire: 'egypt', titleDiff: 0, speed: 1, alive: [0, 0], battleSeconds: 0,
+    cells: { share: cell(0.5), miracle: cell(0), foeMiracle: cell(0) }, titleEmpire: 'egypt', titleDiff: 0, langSwitch: null, speed: 1, alive: [0, 0], battleSeconds: 0,
     hasIcon: () => false, act: () => undefined, ...over,
   };
 }
@@ -44,6 +44,36 @@ describe('界面树', () => {
     const m = createMeta();
     m.run = createRun(1, 'qin', 0);
     expect(ids(buildHud(host(null, 'title', { meta: m })))).toContain('btn-continue');
+  });
+  it('标题：给了要换到的语言才有换语言的按钮，字是那种语言自己的写法，按下去交回 act("lang", 语言)', () => {
+    expect(ids(buildHud(host(null, 'title')))).not.toContain('btn-lang');
+    const acts: [string, unknown][] = [];
+    const act = (name: string, arg?: number | string): void => void acts.push([name, arg]);
+    const tree = buildHud(host(null, 'title', { langSwitch: 'en', act }));
+    expect(ids(tree)).toContain('btn-lang');
+    const find = (n: UiNode): { onTap?: () => void; children?: readonly UiNode[] } | null => {
+      const x = n as { id?: string; onTap?: () => void; children?: readonly UiNode[] };
+      if (x.id === 'btn-lang') return x;
+      for (const c of x.children ?? []) {
+        const hit = find(c);
+        if (hit !== null) return hit;
+      }
+      return null;
+    };
+    const btn = find(tree)!;
+    expect((btn.children![0] as { text?: string }).text).toBe('English');
+    btn.onTap!();
+    expect(acts).toEqual([['lang', 'en']]);
+    const zh = find(buildHud(host(null, 'title', { langSwitch: 'zh' })))!;
+    expect((zh.children![0] as { text?: string }).text).toBe('中文');
+    // 别的屏幕没有
+    expect(ids(buildHud(host(createRun(3, 'egypt', 0), 'build', { langSwitch: 'en' })))).not.toContain('btn-lang');
+  });
+  it('换语言换到哪种：支持的语言里不是现在这种的那一个（只比主语言）', () => {
+    expect(otherLanguage('zh', ['zh', 'en'])).toBe('en');
+    expect(otherLanguage('en', ['zh', 'en'])).toBe('zh');
+    expect(otherLanguage('zh-Hans-CN', ['zh', 'en'])).toBe('en');
+    expect(otherLanguage('en', ['en'])).toBeNull();
   });
   it('建造：账、三个对手、手牌、开战；选中建筑出升级，有朝向的出转向；没开的地出扩地', () => {
     const run = createRun(3, 'egypt', 0);
